@@ -51,8 +51,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="flex items-center gap-2.5 group focus:outline-none cursor-pointer"
             aria-label="KaiWhy Home"
           >
-            <div className="w-12 h-12 rounded-2xl bg-[#FFB703] border-2 border-[#D98A00] shadow-[0_4px_0_#D98A00] flex items-center justify-center group-active:translate-y-0.5 transition-transform">
-              <img src="./icon.svg" alt="KaiWhy" className="w-9 h-9" />
+            <div className="w-14 h-14 rounded-2xl flex items-center justify-center group-active:scale-95 transition-transform">
+              <img
+                src="./logo.png"
+                alt="KaiWhy"
+                className="w-14 h-14 object-contain drop-shadow-[0_3px_6px_rgba(30,41,59,0.14)]"
+              />
             </div>
             <div className="text-left">
               <div className="flex items-center gap-1.5">
