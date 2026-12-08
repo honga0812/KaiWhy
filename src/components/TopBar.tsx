@@ -1,7 +1,8 @@
 import React from 'react';
-import { BookOpen, Compass, Crown, Lock, Moon, Sparkles, Star, Trophy, Users } from 'lucide-react';
+import { BookOpen, ChevronDown, Compass, Crown, Lock, Moon, Sparkles, Star, Trophy, Users } from 'lucide-react';
 import type { AgeTier, Locale, UserProfile } from '../types/kaiwhy';
 import { APP_VERSION } from '../version';
+import { KaiWhyWordmark } from './KaiWhyWordmark';
 
 export type ActiveTab = 'home' | 'museum';
 
@@ -17,6 +18,8 @@ export interface TopBarProps {
   onOpenPaywall: () => void;
   onOpenParentGate: () => void;
   onOpenBedtimeRadio: () => void;
+  onOpenProfilePicker: () => void;
+  onReplaySplash?: () => void;
 }
 
 const AGE_TIER_LABELS: Record<AgeTier, Record<Locale, string>> = {
@@ -37,6 +40,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenPaywall,
   onOpenParentGate,
   onOpenBedtimeRadio,
+  onOpenProfilePicker,
+  onReplaySplash,
 }) => {
   const isTW = profile.locale === 'zh-TW';
 
@@ -47,9 +52,16 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => onChangeTab('home')}
+            onClick={() => {
+              if (activeTab === 'home' && onReplaySplash) {
+                onReplaySplash();
+              } else {
+                onChangeTab('home');
+              }
+            }}
             className="flex items-center gap-2.5 group focus:outline-none cursor-pointer"
             aria-label="KaiWhy Home"
+            title={isTW ? '點一下回到首頁或重播魔法開場' : '点一下回到首页或重播魔法开场'}
           >
             <div className="w-14 h-14 rounded-2xl flex items-center justify-center group-active:scale-95 transition-transform">
               <img
@@ -60,9 +72,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
             <div className="text-left">
               <div className="flex items-center gap-1.5">
-                <span className="text-xl font-black tracking-tight text-[#1E293B]">
-                  KaiWhy
-                </span>
+                <KaiWhyWordmark size="sm" />
                 <span
                   data-testid="app-version-badge"
                   className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tracking-wide bg-[#FFF7E6] text-[#9A5B00] border border-[#F0E6CE]"
@@ -123,8 +133,31 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         </nav>
 
-        {/* Right Utility Cluster: Stars, Age Pill, Bedtime Radio, Locale, Quiet Parent Gate */}
+        {/* Right Utility Cluster: Child Switcher, Stars, Age Pill, Bedtime Radio, Locale, Quiet Parent Gate */}
         <div className="flex items-center gap-2 flex-wrap">
+          {/* Active Child Avatar Chip (Switch among up to 5 kids) */}
+          <button
+            type="button"
+            onClick={onOpenProfilePicker}
+            data-testid="topbar-child-picker-btn"
+            title={isTW ? '切換或新增小朋友檔案' : '切换或新增小朋友档案'}
+            className="min-h-[42px] pl-1.5 pr-3 py-1 rounded-2xl bg-[#FFFDF7] border-2 border-[#38BDF8]/60 hover:bg-[#EFF8FF] flex items-center gap-2 font-extrabold text-sm text-[#1E293B] shadow-[0_2px_0_#BAE6FD] active:translate-y-0.5 transition-all cursor-pointer"
+          >
+            {profile.photoDataUrl ? (
+              <img
+                src={profile.photoDataUrl}
+                alt={profile.childName}
+                className="w-7 h-7 rounded-full object-cover border border-[#38BDF8]/60"
+              />
+            ) : (
+              <span className="w-7 h-7 rounded-full bg-[#EFF8FF] border border-[#38BDF8]/40 flex items-center justify-center text-base leading-none">
+                {profile.avatarEmoji || '🦊'}
+              </span>
+            )}
+            <span className="max-w-[72px] truncate">{profile.childName}</span>
+            <ChevronDown className="w-3.5 h-3.5 text-[#0284C7]" />
+          </button>
+
           {/* Star Counter */}
           <div
             className="min-h-[42px] px-3 py-1.5 rounded-2xl bg-[#FFF7E6] border-2 border-[#FFB703]/60 flex items-center gap-1.5 font-black text-[#B45309]"

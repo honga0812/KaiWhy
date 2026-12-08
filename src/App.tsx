@@ -9,6 +9,8 @@ import { MuseumView } from './components/MuseumView';
 import { ParentGateModal } from './components/ParentGateModal';
 import { ParentReportModal } from './components/ParentReportModal';
 import { PaywallModal } from './components/PaywallModal';
+import { ProfilePickerModal } from './components/ProfilePickerModal';
+import { SplashWelcome } from './components/SplashWelcome';
 import { TopBar, type ActiveTab } from './components/TopBar';
 import { VoiceAskDock } from './components/VoiceAskDock';
 import { useKaiWhyStore } from './hooks/useKaiWhyStore';
@@ -20,6 +22,13 @@ import type { QuestionCard } from './types/kaiwhy';
 export function App() {
   const {
     profile,
+    children,
+    activeChildId,
+    autoEnterChildId,
+    setAutoEnterChildId,
+    selectChild,
+    addChildProfile,
+    communityTotalQuestions,
     questions,
     friends,
     challenges,
@@ -52,6 +61,9 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [seenQuizIds, setSeenQuizIds] = useState<string[]>([]);
+  const [showSplash, setShowSplash] = useState(true);
+  const [isProfilePickerOpen, setIsProfilePickerOpen] = useState(false);
+  const [isBlockingLaunchPicker, setIsBlockingLaunchPicker] = useState(false);
 
   const [activeCard, setActiveCard] = useState<QuestionCard | null>(null);
   const [activeAskResult, setActiveAskResult] = useState<AskResult | null>(null);
@@ -218,6 +230,25 @@ export function App() {
     });
   }, [profile.dailyAskedCount, updateProfile]);
 
+  const handleSplashComplete = useCallback(() => {
+    setShowSplash(false);
+    if (!autoEnterChildId) {
+      setIsBlockingLaunchPicker(true);
+      setIsProfilePickerOpen(true);
+    }
+  }, [autoEnterChildId]);
+
+  const handleSelectChild = useCallback(
+    (id: string) => {
+      speechService.stop();
+      selectChild(id);
+      setSeenQuizIds([]);
+      setIsProfilePickerOpen(false);
+      setIsBlockingLaunchPicker(false);
+    },
+    [selectChild],
+  );
+
   const activeCardMastered = activeCard
     ? Boolean(getRecordById(activeCard.id)?.mastered)
     : false;
@@ -246,6 +277,11 @@ export function App() {
         onOpenPaywall={() => handleOpenPaywall()}
         onOpenParentGate={() => setIsParentGateOpen(true)}
         onOpenBedtimeRadio={handleOpenBedtimeRadio}
+        onOpenProfilePicker={() => {
+          setIsBlockingLaunchPicker(false);
+          setIsProfilePickerOpen(true);
+        }}
+        onReplaySplash={() => setShowSplash(true)}
       />
 
       {backendHealth?.llmConnected && (
@@ -270,6 +306,7 @@ export function App() {
           profile={profile}
           dailyQuizCard={dailyQuizCard}
           nearby={nearby}
+          totalQuestions={communityTotalQuestions}
           collectedCount={collectedCards.length}
           masteredCount={masteredCount}
           collectedIds={collectedIds}
@@ -418,6 +455,37 @@ export function App() {
         masteredCount={masteredCount}
         onTogglePro={() => updateProfile({ isPro: !profile.isPro })}
       />
+
+      {/* Multi-Child Profile Picker & Photo Upload Stage */}
+      <ProfilePickerModal
+        isOpen={isProfilePickerOpen}
+        isBlockingLaunch={isBlockingLaunchPicker}
+        locale={profile.locale}
+        isPro={profile.isPro}
+        childrenList={children}
+        activeChildId={activeChildId}
+        autoEnterChildId={autoEnterChildId}
+        onSelectChild={handleSelectChild}
+        onSetAutoEnter={setAutoEnterChildId}
+        onAddChild={addChildProfile}
+        onOpenPaywall={(feature) => {
+          setIsProfilePickerOpen(false);
+          setIsBlockingLaunchPicker(false);
+          handleOpenPaywall(feature);
+        }}
+        onClose={() => {
+          setIsProfilePickerOpen(false);
+          setIsBlockingLaunchPicker(false);
+        }}
+      />
+
+      {/* Option A Storybook Pop & Spark Splash Welcome */}
+      {showSplash && (
+        <SplashWelcome
+          locale={profile.locale}
+          onComplete={handleSplashComplete}
+        />
+      )}
     </div>
   );
 }

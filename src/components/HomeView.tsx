@@ -4,6 +4,7 @@ import { getCopy } from '../data/i18n';
 import type { NearbyResult } from '../hooks/useKaiWhyStore';
 import type { OralEvalResponse } from '../services/aiBackendClient';
 import type { QuestionCard, UserProfile } from '../types/kaiwhy';
+import { CommunityMilestoneBanner } from './CommunityMilestoneBanner';
 import { DailyQuizCard } from './DailyQuizCard';
 import { NearbyRadar } from './NearbyRadar';
 
@@ -11,6 +12,7 @@ export interface HomeViewProps {
   profile: UserProfile;
   dailyQuizCard: QuestionCard;
   nearby: NearbyResult;
+  totalQuestions: number;
   collectedCount: number;
   masteredCount: number;
   collectedIds: Set<string>;
@@ -27,6 +29,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   profile,
   dailyQuizCard,
   nearby,
+  totalQuestions,
   collectedCount,
   masteredCount,
   collectedIds,
@@ -61,6 +64,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
         ageTier={profile.ageTier}
         collectedIds={collectedIds}
         onSelectCard={onSelectCard}
+      />
+
+      {/* 2.5 Community Co-Creation Encyclopedia Milestones */}
+      <CommunityMilestoneBanner
+        totalQuestions={totalQuestions}
+        locale={profile.locale}
       />
 
       {/* 3. Quick Shortcut Banners: Bedtime Radio & Curiosity Museum */}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SEED_QUESTIONS } from '../data/seedQuestions';
 import {
   fetchRealAiAnswer,
@@ -10,16 +10,71 @@ import {
   type AskResult,
 } from '../services/semanticEngine';
 import type {
+  AgeTier,
+  ChildAccount,
+  CommunityMilestone,
   Friend,
   FriendChallenge,
+  Locale,
   LocalizedText,
   QuestionCard,
+  ThemeId,
   UserCardRecord,
   UserProfile,
 } from '../types/kaiwhy';
 
 export const FREE_DAILY_ASK_LIMIT = 5;
 export const FREE_MUSEUM_LIMIT = 30;
+export const FREE_MAX_CHILDREN = 1;
+export const VIP_MAX_CHILDREN = 5;
+
+export const COMMUNITY_MILESTONES: CommunityMilestone[] = [
+  {
+    target: 1000,
+    badgeEmoji: '🎨',
+    title: { 'zh-TW': '1,000 題里程碑', 'zh-CN': '1,000 题里程碑' },
+    reward: {
+      'zh-TW': '全員領 2 張魔法神圖卡',
+      'zh-CN': '全员领 2 张魔法神图卡',
+    },
+  },
+  {
+    target: 2000,
+    badgeEmoji: '🗣️',
+    title: { 'zh-TW': '2,000 題里程碑', 'zh-CN': '2,000 题里程碑' },
+    reward: {
+      'zh-TW': '7 天雙語外教限時體驗',
+      'zh-CN': '7 天双语外教限时体验',
+    },
+  },
+  {
+    target: 3000,
+    badgeEmoji: '🎟️',
+    title: { 'zh-TW': '3,000 題里程碑', 'zh-CN': '3,000 题里程碑' },
+    reward: {
+      'zh-TW': 'Family Pass 85 折感謝券',
+      'zh-CN': 'Family Pass 85 折感谢券',
+    },
+  },
+  {
+    target: 5000,
+    badgeEmoji: '📖',
+    title: { 'zh-TW': '5,000 題里程碑', 'zh-CN': '5,000 题里程碑' },
+    reward: {
+      'zh-TW': '免費匯出 PDF 紀念繪本',
+      'zh-CN': '免费导出 PDF 纪念绘本',
+    },
+  },
+  {
+    target: 10000,
+    badgeEmoji: '👑',
+    title: { 'zh-TW': '10,000 題萬題盛典', 'zh-CN': '10,000 题万题盛典' },
+    reward: {
+      'zh-TW': '萬題創世元老金框 + 免費 1 個月 VIP',
+      'zh-CN': '万题创世元老金框 + 免费 1 个月 VIP',
+    },
+  },
+];
 
 const STORAGE_KEYS = {
   profile: 'kaiwhy_profile_v1',
@@ -27,9 +82,18 @@ const STORAGE_KEYS = {
   records: 'kaiwhy_records_v1',
   friends: 'kaiwhy_friends_v1',
   challenges: 'kaiwhy_challenges_v1',
+  children: 'kaiwhy_children_v1',
+  activeChildId: 'kaiwhy_active_child_v1',
+  autoEnterChildId: 'kaiwhy_auto_enter_child_v1',
+  appSettings: 'kaiwhy_app_settings_v1',
 } as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface AppSettings {
+  isPro: boolean;
+  locale: Locale;
+}
 
 function getTodayStr(): string {
   const now = new Date();
@@ -39,19 +103,70 @@ function getTodayStr(): string {
   return `${y}-${m}-${d}`;
 }
 
-function createDefaultProfile(): UserProfile {
+function generateUniqueFriendCode(existingCodes: Set<string>): string {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const num = Math.floor(1000 + Math.random() * 9000);
+    const code = `KAI-${num}`;
+    if (!existingCodes.has(code)) return code;
+  }
+  return `KAI-${String(Date.now()).slice(-4)}`;
+}
+
+function createInitialRecords(): UserCardRecord[] {
+  const now = Date.now();
+  return [
+    {
+      questionId: 'sky-blue',
+      askedAt: now - 3 * DAY_MS,
+      mastered: true,
+      reviewCount: 2,
+      nextReviewAt: now + 4 * DAY_MS,
+    },
+    {
+      questionId: 'dinosaurs-extinct',
+      askedAt: now - 2 * DAY_MS,
+      mastered: false,
+      reviewCount: 1,
+      nextReviewAt: now - 2 * 60 * 60 * 1000,
+    },
+    {
+      questionId: 'moon-shapes',
+      askedAt: now - 1 * DAY_MS,
+      mastered: false,
+      reviewCount: 1,
+      nextReviewAt: now + 2 * DAY_MS,
+    },
+    {
+      questionId: 'why-sleep',
+      askedAt: now - 12 * 60 * 60 * 1000,
+      mastered: false,
+      reviewCount: 0,
+      nextReviewAt: now + 1 * DAY_MS,
+    },
+  ];
+}
+
+function createDefaultChild(): ChildAccount {
   return {
-    childName: '小凱',
+    id: 'child-kai-default',
+    name: '小凱',
+    avatarEmoji: '🦁',
     ageTier: '3-5',
-    locale: 'zh-TW',
     city: '台北市',
-    isPro: false,
+    friendCode: 'KAI-7842',
+    stars: 6,
+    magicArtCards: 2,
     dailyAskedCount: 1,
     dailyQuizCount: 0,
     lastActiveDate: getTodayStr(),
-    stars: 6,
-    magicArtCards: 2,
-    friendCode: 'KAI-7842',
+    records: createInitialRecords(),
+  };
+}
+
+function createDefaultAppSettings(): AppSettings {
+  return {
+    isPro: false,
+    locale: 'zh-TW',
   };
 }
 
@@ -111,40 +226,6 @@ function createInitialChallenges(): FriendChallenge[] {
   ];
 }
 
-function createInitialRecords(): UserCardRecord[] {
-  const now = Date.now();
-  return [
-    {
-      questionId: 'sky-blue',
-      askedAt: now - 3 * DAY_MS,
-      mastered: true,
-      reviewCount: 2,
-      nextReviewAt: now + 4 * DAY_MS,
-    },
-    {
-      questionId: 'dinosaurs-extinct',
-      askedAt: now - 2 * DAY_MS,
-      mastered: false,
-      reviewCount: 1,
-      nextReviewAt: now - 2 * 60 * 60 * 1000, // due for spaced-repetition review!
-    },
-    {
-      questionId: 'moon-shapes',
-      askedAt: now - 1 * DAY_MS,
-      mastered: false,
-      reviewCount: 1,
-      nextReviewAt: now + 2 * DAY_MS,
-    },
-    {
-      questionId: 'why-sleep',
-      askedAt: now - 12 * 60 * 60 * 1000,
-      mastered: false,
-      reviewCount: 0,
-      nextReviewAt: now + 1 * DAY_MS,
-    },
-  ];
-}
-
 function loadJson<T>(key: string, fallback: () => T): T {
   if (typeof window === 'undefined') return fallback();
   try {
@@ -154,6 +235,104 @@ function loadJson<T>(key: string, fallback: () => T): T {
   } catch {
     return fallback();
   }
+}
+
+function normalizeChildForToday(child: ChildAccount, today: string): ChildAccount {
+  const base: ChildAccount = {
+    ...child,
+    avatarEmoji: child.avatarEmoji || '🦁',
+    magicArtCards: child.magicArtCards ?? 2,
+    friendCode: child.friendCode || 'KAI-7842',
+    records: Array.isArray(child.records) ? child.records : [],
+  };
+  if (base.lastActiveDate !== today) {
+    return {
+      ...base,
+      dailyAskedCount: 0,
+      dailyQuizCount: 0,
+      lastActiveDate: today,
+    };
+  }
+  return base;
+}
+
+function loadInitialChildren(): ChildAccount[] {
+  const today = getTodayStr();
+  if (typeof window === 'undefined') return [createDefaultChild()];
+
+  try {
+    const rawChildren = window.localStorage.getItem(STORAGE_KEYS.children);
+    if (rawChildren) {
+      const parsed = JSON.parse(rawChildren) as ChildAccount[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((c) => normalizeChildForToday(c, today));
+      }
+    }
+
+    // Seamless migration from legacy single-profile storage
+    const rawLegacyProfile = window.localStorage.getItem(STORAGE_KEYS.profile);
+    const rawLegacyRecords = window.localStorage.getItem(STORAGE_KEYS.records);
+    if (rawLegacyProfile) {
+      const legacyProfile = JSON.parse(rawLegacyProfile) as UserProfile;
+      const legacyRecords = rawLegacyRecords
+        ? (JSON.parse(rawLegacyRecords) as UserCardRecord[])
+        : createInitialRecords();
+      const migrated: ChildAccount = {
+        id: 'child-kai-default',
+        name: legacyProfile.childName || '小凱',
+        avatarEmoji: legacyProfile.avatarEmoji || '🦁',
+        photoDataUrl: legacyProfile.photoDataUrl,
+        ageTier: legacyProfile.ageTier || '3-5',
+        city: legacyProfile.city || '台北市',
+        friendCode: legacyProfile.friendCode || 'KAI-7842',
+        stars: legacyProfile.stars ?? 6,
+        magicArtCards: legacyProfile.magicArtCards ?? 2,
+        dailyAskedCount: legacyProfile.dailyAskedCount ?? 0,
+        dailyQuizCount: legacyProfile.dailyQuizCount ?? 0,
+        lastActiveDate: legacyProfile.lastActiveDate || today,
+        records: Array.isArray(legacyRecords) ? legacyRecords : createInitialRecords(),
+      };
+      return [normalizeChildForToday(migrated, today)];
+    }
+  } catch {
+    // Fallback to default child
+  }
+
+  return [createDefaultChild()];
+}
+
+function loadInitialAppSettings(): AppSettings {
+  if (typeof window === 'undefined') return createDefaultAppSettings();
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.appSettings);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      return {
+        isPro: Boolean(parsed.isPro),
+        locale: parsed.locale === 'zh-CN' ? 'zh-CN' : 'zh-TW',
+      };
+    }
+    const rawLegacyProfile = window.localStorage.getItem(STORAGE_KEYS.profile);
+    if (rawLegacyProfile) {
+      const legacy = JSON.parse(rawLegacyProfile) as Partial<UserProfile>;
+      return {
+        isPro: Boolean(legacy.isPro),
+        locale: legacy.locale === 'zh-CN' ? 'zh-CN' : 'zh-TW',
+      };
+    }
+  } catch {
+    // Ignore
+  }
+  return createDefaultAppSettings();
+}
+
+function hashString(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }
 
 export interface CollectedCardItem {
@@ -172,25 +351,50 @@ export interface AskActionOutcome {
   quotaExceeded: boolean;
 }
 
+export interface AddChildInput {
+  name: string;
+  ageTier: AgeTier;
+  city: string;
+  avatarEmoji: string;
+  photoDataUrl?: string;
+}
+
+export interface AddChildOutcome {
+  ok: boolean;
+  child?: ChildAccount;
+  requiresPro?: boolean;
+  error?: string;
+}
+
 export function useKaiWhyStore() {
-  const [profile, setProfile] = useState<UserProfile>(() => {
-    const loaded = loadJson<UserProfile>(STORAGE_KEYS.profile, createDefaultProfile);
-    const today = getTodayStr();
-    const withCards: UserProfile = {
-      ...loaded,
-      magicArtCards: loaded.magicArtCards ?? 2,
-      friendCode: loaded.friendCode ?? 'KAI-7842',
-    };
-    if (withCards.lastActiveDate !== today) {
-      return {
-        ...withCards,
-        dailyAskedCount: 0,
-        dailyQuizCount: 0,
-        lastActiveDate: today,
-      };
+  const [children, setChildren] = useState<ChildAccount[]>(loadInitialChildren);
+  const [appSettings, setAppSettings] = useState<AppSettings>(loadInitialAppSettings);
+
+  const [autoEnterChildId, setAutoEnterChildIdState] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEYS.autoEnterChildId);
+      return raw || null;
+    } catch {
+      return null;
     }
-    return withCards;
   });
+
+  const [activeChildId, setActiveChildId] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'child-kai-default';
+    try {
+      const savedAuto = window.localStorage.getItem(STORAGE_KEYS.autoEnterChildId);
+      if (savedAuto) return savedAuto;
+      const savedActive = window.localStorage.getItem(STORAGE_KEYS.activeChildId);
+      if (savedActive) return savedActive;
+    } catch {
+      // Ignore
+    }
+    return 'child-kai-default';
+  });
+
+  // Per-session random seed so every launch & every child sees fresh personalized quiz cards
+  const sessionSeedRef = useRef<number>(Math.floor(Math.random() * 1_000_000));
 
   const [questions, setQuestions] = useState<QuestionCard[]>(() => {
     const loaded = loadJson<QuestionCard[]>(STORAGE_KEYS.questions, () => SEED_QUESTIONS);
@@ -211,10 +415,6 @@ export function useKaiWhyStore() {
     return missingSeeds.length > 0 ? [...merged, ...missingSeeds] : merged;
   });
 
-  const [records, setRecords] = useState<UserCardRecord[]>(() =>
-    loadJson<UserCardRecord[]>(STORAGE_KEYS.records, createInitialRecords),
-  );
-
   const [friends, setFriends] = useState<Friend[]>(() =>
     loadJson<Friend[]>(STORAGE_KEYS.friends, createInitialFriends),
   );
@@ -225,13 +425,81 @@ export function useKaiWhyStore() {
 
   const [lastInteractedCardId, setLastInteractedCardId] = useState<string | null>(null);
 
+  // Resolve active child safely (fallback to first child if activeChildId is missing)
+  const activeChild: ChildAccount = useMemo(() => {
+    return children.find((c) => c.id === activeChildId) ?? children[0] ?? createDefaultChild();
+  }, [children, activeChildId]);
+
+  const effectiveActiveChildId = activeChild.id;
+
+  // Derived legacy-compatible UserProfile & records from activeChild + appSettings
+  const profile: UserProfile = useMemo(
+    () => ({
+      childName: activeChild.name,
+      ageTier: activeChild.ageTier,
+      locale: appSettings.locale,
+      city: activeChild.city,
+      isPro: appSettings.isPro,
+      dailyAskedCount: activeChild.dailyAskedCount,
+      dailyQuizCount: activeChild.dailyQuizCount,
+      lastActiveDate: activeChild.lastActiveDate,
+      stars: activeChild.stars,
+      magicArtCards: activeChild.magicArtCards,
+      friendCode: activeChild.friendCode,
+      photoDataUrl: activeChild.photoDataUrl,
+      avatarEmoji: activeChild.avatarEmoji,
+    }),
+    [activeChild, appSettings],
+  );
+
+  const records: UserCardRecord[] = activeChild.records;
+
+  // Helper to update the active child atomically
+  const updateActiveChild = useCallback(
+    (updater: (child: ChildAccount) => ChildAccount) => {
+      setChildren((prev) =>
+        prev.map((c) => (c.id === effectiveActiveChildId ? updater(c) : c)),
+      );
+    },
+    [effectiveActiveChildId],
+  );
+
+  // Persist states to localStorage
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(profile));
+      window.localStorage.setItem(STORAGE_KEYS.children, JSON.stringify(children));
     } catch {
       // Ignore storage quota errors
     }
-  }, [profile]);
+  }, [children]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.appSettings, JSON.stringify(appSettings));
+    } catch {
+      // Ignore
+    }
+  }, [appSettings]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.activeChildId, effectiveActiveChildId);
+    } catch {
+      // Ignore
+    }
+  }, [effectiveActiveChildId]);
+
+  useEffect(() => {
+    try {
+      if (autoEnterChildId) {
+        window.localStorage.setItem(STORAGE_KEYS.autoEnterChildId, autoEnterChildId);
+      } else {
+        window.localStorage.removeItem(STORAGE_KEYS.autoEnterChildId);
+      }
+    } catch {
+      // Ignore
+    }
+  }, [autoEnterChildId]);
 
   useEffect(() => {
     try {
@@ -240,14 +508,6 @@ export function useKaiWhyStore() {
       // Ignore storage quota errors
     }
   }, [questions]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.records, JSON.stringify(records));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [records]);
 
   useEffect(() => {
     try {
@@ -264,6 +524,86 @@ export function useKaiWhyStore() {
       // Ignore
     }
   }, [challenges]);
+
+  // Multi-child management actions
+  const setAutoEnterChildId = useCallback((id: string | null) => {
+    setAutoEnterChildIdState(id);
+  }, []);
+
+  const selectChild = useCallback(
+    (id: string) => {
+      const exists = children.some((c) => c.id === id);
+      if (!exists) return;
+      setActiveChildId(id);
+      setLastInteractedCardId(null);
+    },
+    [children],
+  );
+
+  const addChildProfile = useCallback(
+    (input: AddChildInput): AddChildOutcome => {
+      const trimmedName = input.name.trim();
+      if (!trimmedName) {
+        return { ok: false, error: 'empty_name' };
+      }
+      if (!appSettings.isPro && children.length >= FREE_MAX_CHILDREN) {
+        return { ok: false, requiresPro: true };
+      }
+      if (children.length >= VIP_MAX_CHILDREN) {
+        return { ok: false, error: 'max_reached' };
+      }
+
+      const existingCodes = new Set(children.map((c) => c.friendCode.toUpperCase()));
+      const newChild: ChildAccount = {
+        id: `child-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmedName,
+        avatarEmoji: input.avatarEmoji || '🐼',
+        photoDataUrl: input.photoDataUrl,
+        ageTier: input.ageTier || '3-5',
+        city: input.city || '台北市',
+        friendCode: generateUniqueFriendCode(existingCodes),
+        stars: 3,
+        magicArtCards: 2,
+        dailyAskedCount: 0,
+        dailyQuizCount: 0,
+        lastActiveDate: getTodayStr(),
+        records: [],
+      };
+
+      setChildren((prev) => [...prev, newChild]);
+      setActiveChildId(newChild.id);
+      setLastInteractedCardId(null);
+      return { ok: true, child: newChild };
+    },
+    [appSettings.isPro, children],
+  );
+
+  const updateChildProfile = useCallback(
+    (id: string, patch: Partial<Omit<ChildAccount, 'id' | 'records'>>) => {
+      setChildren((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+      );
+    },
+    [],
+  );
+
+  const deleteChildProfile = useCallback(
+    (id: string): boolean => {
+      if (children.length <= 1) return false;
+      const remaining = children.filter((c) => c.id !== id);
+      if (remaining.length === children.length) return false;
+      setChildren(remaining);
+      if (effectiveActiveChildId === id) {
+        setActiveChildId(remaining[0].id);
+        setLastInteractedCardId(null);
+      }
+      if (autoEnterChildId === id) {
+        setAutoEnterChildIdState(null);
+      }
+      return true;
+    },
+    [children, effectiveActiveChildId, autoEnterChildId],
+  );
 
   const remainingFreeAsks = profile.isPro
     ? Infinity
@@ -305,6 +645,8 @@ export function useKaiWhyStore() {
     ).length;
   }, [questions]);
 
+  const communityTotalQuestions = questions.length;
+
   const attachGeneratedImageUrl = useCallback((questionId: string, imageUrl: string) => {
     setQuestions((prev) =>
       prev.map((q) => (q.id === questionId ? { ...q, imageUrl } : q)),
@@ -327,21 +669,24 @@ export function useKaiWhyStore() {
       if (!imageUrl) return false;
 
       attachGeneratedImageUrl(questionId, imageUrl);
-      setProfile((prev) => ({
-        ...prev,
-        magicArtCards: Math.max(0, (prev.magicArtCards ?? 0) - 1),
+      updateActiveChild((c) => ({
+        ...c,
+        magicArtCards: Math.max(0, (c.magicArtCards ?? 0) - 1),
       }));
       return true;
     },
-    [profile.magicArtCards, profile.ageTier, questionMap, attachGeneratedImageUrl],
+    [profile.magicArtCards, profile.ageTier, questionMap, attachGeneratedImageUrl, updateActiveChild],
   );
 
-  const awardMagicArtCards = useCallback((amount: number) => {
-    setProfile((prev) => ({
-      ...prev,
-      magicArtCards: (prev.magicArtCards ?? 0) + amount,
-    }));
-  }, []);
+  const awardMagicArtCards = useCallback(
+    (amount: number) => {
+      updateActiveChild((c) => ({
+        ...c,
+        magicArtCards: (c.magicArtCards ?? 0) + amount,
+      }));
+    },
+    [updateActiveChild],
+  );
 
   const addFriendByCode = useCallback(
     (rawCode: string): { ok: boolean; friend?: Friend; error?: string } => {
@@ -385,7 +730,7 @@ export function useKaiWhyStore() {
         direction: 'outgoing',
         questionId: card.id,
         questionText: card.questionZh,
-        status: 'viewed', // Demo simulates friend happily opening it right away!
+        status: 'viewed',
         createdAt: Date.now(),
       };
       setChallenges((prev) => [newCh, ...prev]);
@@ -400,32 +745,35 @@ export function useKaiWhyStore() {
             : f,
         ),
       );
-      setProfile((prev) => ({ ...prev, stars: prev.stars + 1 }));
+      updateActiveChild((c) => ({ ...c, stars: c.stars + 1 }));
     },
-    [],
+    [updateActiveChild],
   );
 
-  const completeIncomingChallenge = useCallback((challengeId: string) => {
-    setChallenges((prev) => {
-      const target = prev.find((c) => c.id === challengeId);
-      if (!target || target.status === 'viewed') return prev;
-      setFriends((fPrev) =>
-        fPrev.map((f) =>
-          f.id === target.fromFriendId
-            ? {
-                ...f,
-                friendshipPoints: f.friendshipPoints + 10,
-                sharedQuizCount: f.sharedQuizCount + 1,
-              }
-            : f,
-        ),
-      );
-      setProfile((p) => ({ ...p, stars: p.stars + 1 }));
-      return prev.map((c) =>
-        c.id === challengeId ? { ...c, status: 'viewed' } : c,
-      );
-    });
-  }, []);
+  const completeIncomingChallenge = useCallback(
+    (challengeId: string) => {
+      setChallenges((prev) => {
+        const target = prev.find((c) => c.id === challengeId);
+        if (!target || target.status === 'viewed') return prev;
+        setFriends((fPrev) =>
+          fPrev.map((f) =>
+            f.id === target.fromFriendId
+              ? {
+                  ...f,
+                  friendshipPoints: f.friendshipPoints + 10,
+                  sharedQuizCount: f.sharedQuizCount + 1,
+                }
+              : f,
+          ),
+        );
+        updateActiveChild((c) => ({ ...c, stars: c.stars + 1 }));
+        return prev.map((c) =>
+          c.id === challengeId ? { ...c, status: 'viewed' } : c,
+        );
+      });
+    },
+    [updateActiveChild],
+  );
 
   const pendingIncomingChallengesCount = useMemo(
     () =>
@@ -435,30 +783,39 @@ export function useKaiWhyStore() {
     [challenges],
   );
 
-  const collectCard = useCallback((questionId: string) => {
-    const now = Date.now();
-    setLastInteractedCardId(questionId);
-    setRecords((prev) => {
-      const existing = prev.find((r) => r.questionId === questionId);
-      if (existing) {
-        return prev.map((r) =>
-          r.questionId === questionId
-            ? { ...r, askedAt: now, reviewCount: r.reviewCount + 1 }
-            : r,
-        );
-      }
-      return [
-        {
-          questionId,
-          askedAt: now,
-          mastered: false,
-          reviewCount: 0,
-          nextReviewAt: now + DAY_MS,
-        },
-        ...prev,
-      ];
-    });
-  }, []);
+  const collectCard = useCallback(
+    (questionId: string) => {
+      const now = Date.now();
+      setLastInteractedCardId(questionId);
+      updateActiveChild((c) => {
+        const existing = c.records.find((r) => r.questionId === questionId);
+        if (existing) {
+          return {
+            ...c,
+            records: c.records.map((r) =>
+              r.questionId === questionId
+                ? { ...r, askedAt: now, reviewCount: r.reviewCount + 1 }
+                : r,
+            ),
+          };
+        }
+        return {
+          ...c,
+          records: [
+            {
+              questionId,
+              askedAt: now,
+              mastered: false,
+              reviewCount: 0,
+              nextReviewAt: now + DAY_MS,
+            },
+            ...c.records,
+          ],
+        };
+      });
+    },
+    [updateActiveChild],
+  );
 
   const attachGeneratedSvg = useCallback((questionId: string, svg: string) => {
     setQuestions((prev) =>
@@ -466,15 +823,19 @@ export function useKaiWhyStore() {
     );
   }, []);
 
-  const deleteCard = useCallback((questionId: string) => {
-    // Remove from personal museum records
-    setRecords((prev) => prev.filter((r) => r.questionId !== questionId));
-    // If it was a user-discovered card (First Discoverer), also remove it from the library
-    setQuestions((prev) =>
-      prev.filter((q) => !(q.id === questionId && q.isFirstDiscoverer)),
-    );
-    setLastInteractedCardId((prev) => (prev === questionId ? null : prev));
-  }, []);
+  const deleteCard = useCallback(
+    (questionId: string) => {
+      updateActiveChild((c) => ({
+        ...c,
+        records: c.records.filter((r) => r.questionId !== questionId),
+      }));
+      setQuestions((prev) =>
+        prev.filter((q) => !(q.id === questionId && q.isFirstDiscoverer)),
+      );
+      setLastInteractedCardId((prev) => (prev === questionId ? null : prev));
+    },
+    [updateActiveChild],
+  );
 
   const askQuestion = useCallback(
     async (rawQuery: string): Promise<AskActionOutcome> => {
@@ -490,7 +851,6 @@ export function useKaiWhyStore() {
       const startMs = performance.now();
       let result = matchOrCreateQuestion(trimmed, questions, profile);
 
-      // For any brand-new (non-cached, non-safety) question, call the real local/cloud LLM backend!
       if (!result.matched && !result.isSafetyRedirect) {
         try {
           const ai = await fetchRealAiAnswer(trimmed, profile);
@@ -536,19 +896,16 @@ export function useKaiWhyStore() {
         }
       }
 
-      // Update daily ask counter
-      setProfile((prev) => ({
-        ...prev,
-        dailyAskedCount: prev.dailyAskedCount + 1,
+      updateActiveChild((c) => ({
+        ...c,
+        dailyAskedCount: c.dailyAskedCount + 1,
         lastActiveDate: getTodayStr(),
-        stars: result.card.isFirstDiscoverer ? prev.stars + 2 : prev.stars + 1,
+        stars: result.card.isFirstDiscoverer ? c.stars + 2 : c.stars + 1,
       }));
 
-      // Safety redirects are NEVER saved to public cloud library or personal records
       if (!result.isSafetyRedirect) {
         if (!result.matched) {
           setQuestions((prev) => [result.card, ...prev]);
-          // Try real Gemini storybook image generation first; fall back to SVG if unavailable
           const cardRef = result.card;
           void generateRealStorybookImage({
             question: cardRef.questionZh['zh-TW'],
@@ -565,7 +922,6 @@ export function useKaiWhyStore() {
             }
           });
         } else {
-          // Increment anonymous city count on cache hit
           setQuestions((prev) =>
             prev.map((q) =>
               q.id === result.card.id ? { ...q, cityCount: q.cityCount + 1 } : q,
@@ -577,128 +933,180 @@ export function useKaiWhyStore() {
 
       return { result, quotaExceeded: false };
     },
-    [profile, questions, collectCard, attachGeneratedSvg, attachGeneratedImageUrl],
+    [
+      profile,
+      questions,
+      updateActiveChild,
+      collectCard,
+      attachGeneratedSvg,
+      attachGeneratedImageUrl,
+    ],
   );
 
-  const markKnowIt = useCallback((questionId: string) => {
-    const now = Date.now();
-    setProfile((prev) => ({
-      ...prev,
-      stars: prev.stars + 1,
-      dailyQuizCount: prev.dailyQuizCount + 1,
-      lastActiveDate: getTodayStr(),
-    }));
+  const markKnowIt = useCallback(
+    (questionId: string) => {
+      const now = Date.now();
+      setLastInteractedCardId(questionId);
+      updateActiveChild((c) => {
+        const existing = c.records.find((r) => r.questionId === questionId);
+        let nextRecords: UserCardRecord[];
+        if (existing) {
+          const nextCount = existing.reviewCount + 1;
+          const intervalDays = nextCount === 1 ? 3 : nextCount === 2 ? 7 : 14;
+          nextRecords = c.records.map((r) =>
+            r.questionId === questionId
+              ? {
+                  ...r,
+                  reviewCount: nextCount,
+                  mastered: nextCount >= 2 ? true : r.mastered,
+                  nextReviewAt: now + intervalDays * DAY_MS,
+                }
+              : r,
+          );
+        } else {
+          nextRecords = [
+            {
+              questionId,
+              askedAt: now,
+              mastered: false,
+              reviewCount: 1,
+              nextReviewAt: now + 3 * DAY_MS,
+            },
+            ...c.records,
+          ];
+        }
+        return {
+          ...c,
+          stars: c.stars + 1,
+          dailyQuizCount: c.dailyQuizCount + 1,
+          lastActiveDate: getTodayStr(),
+          records: nextRecords,
+        };
+      });
+    },
+    [updateActiveChild],
+  );
 
-    setRecords((prev) => {
-      const existing = prev.find((r) => r.questionId === questionId);
-      if (existing) {
-        const nextCount = existing.reviewCount + 1;
-        // Spaced repetition intervals: 1d -> 3d -> 7d -> 14d
-        const intervalDays = nextCount === 1 ? 3 : nextCount === 2 ? 7 : 14;
-        return prev.map((r) =>
-          r.questionId === questionId
-            ? {
-                ...r,
-                reviewCount: nextCount,
-                mastered: nextCount >= 2 ? true : r.mastered,
-                nextReviewAt: now + intervalDays * DAY_MS,
-              }
-            : r,
-        );
+  const markMasteredFromOral = useCallback(
+    (questionId: string, isMastered: boolean) => {
+      const now = Date.now();
+      setLastInteractedCardId(questionId);
+      updateActiveChild((c) => {
+        const existing = c.records.find((r) => r.questionId === questionId);
+        let nextRecords: UserCardRecord[];
+        if (existing) {
+          const nextCount = existing.reviewCount + 1;
+          const intervalDays = isMastered ? 7 : 3;
+          nextRecords = c.records.map((r) =>
+            r.questionId === questionId
+              ? {
+                  ...r,
+                  askedAt: now,
+                  reviewCount: nextCount,
+                  mastered: isMastered ? true : r.mastered,
+                  nextReviewAt: now + intervalDays * DAY_MS,
+                }
+              : r,
+          );
+        } else {
+          nextRecords = [
+            {
+              questionId,
+              askedAt: now,
+              mastered: isMastered,
+              reviewCount: 1,
+              nextReviewAt: now + (isMastered ? 7 : 3) * DAY_MS,
+            },
+            ...c.records,
+          ];
+        }
+        return {
+          ...c,
+          stars: c.stars + (isMastered ? 2 : 1),
+          dailyQuizCount: c.dailyQuizCount + 1,
+          lastActiveDate: getTodayStr(),
+          records: nextRecords,
+        };
+      });
+    },
+    [updateActiveChild],
+  );
+
+  const toggleMastered = useCallback(
+    (questionId: string) => {
+      updateActiveChild((c) => {
+        const existing = c.records.find((r) => r.questionId === questionId);
+        if (!existing) {
+          return {
+            ...c,
+            stars: c.stars + 1,
+            records: [
+              {
+                questionId,
+                askedAt: Date.now(),
+                mastered: true,
+                reviewCount: 1,
+                nextReviewAt: Date.now() + 7 * DAY_MS,
+              },
+              ...c.records,
+            ],
+          };
+        }
+        const nextMastered = !existing.mastered;
+        return {
+          ...c,
+          stars: Math.max(0, c.stars + (nextMastered ? 1 : -1)),
+          records: c.records.map((r) =>
+            r.questionId === questionId ? { ...r, mastered: nextMastered } : r,
+          ),
+        };
+      });
+    },
+    [updateActiveChild],
+  );
+
+  const updateProfile = useCallback(
+    (patch: Partial<UserProfile>) => {
+      if (patch.isPro !== undefined || patch.locale !== undefined) {
+        setAppSettings((prev) => ({
+          isPro: patch.isPro !== undefined ? patch.isPro : prev.isPro,
+          locale: patch.locale !== undefined ? patch.locale : prev.locale,
+        }));
       }
-      return [
-        {
-          questionId,
-          askedAt: now,
-          mastered: false,
-          reviewCount: 1,
-          nextReviewAt: now + 3 * DAY_MS,
-        },
-        ...prev,
-      ];
-    });
-  }, []);
 
-  const markMasteredFromOral = useCallback((questionId: string, isMastered: boolean) => {
-    const now = Date.now();
-    setLastInteractedCardId(questionId);
-    setProfile((prev) => ({
-      ...prev,
-      stars: prev.stars + (isMastered ? 2 : 1),
-      dailyQuizCount: prev.dailyQuizCount + 1,
-      lastActiveDate: getTodayStr(),
-    }));
+      const childPatch: Partial<ChildAccount> = {};
+      if (patch.childName !== undefined) childPatch.name = patch.childName;
+      if (patch.ageTier !== undefined) childPatch.ageTier = patch.ageTier;
+      if (patch.city !== undefined) childPatch.city = patch.city;
+      if (patch.dailyAskedCount !== undefined) childPatch.dailyAskedCount = patch.dailyAskedCount;
+      if (patch.dailyQuizCount !== undefined) childPatch.dailyQuizCount = patch.dailyQuizCount;
+      if (patch.lastActiveDate !== undefined) childPatch.lastActiveDate = patch.lastActiveDate;
+      if (patch.stars !== undefined) childPatch.stars = patch.stars;
+      if (patch.magicArtCards !== undefined) childPatch.magicArtCards = patch.magicArtCards;
+      if (patch.friendCode !== undefined) childPatch.friendCode = patch.friendCode;
+      if (patch.photoDataUrl !== undefined) childPatch.photoDataUrl = patch.photoDataUrl;
+      if (patch.avatarEmoji !== undefined) childPatch.avatarEmoji = patch.avatarEmoji;
 
-    setRecords((prev) => {
-      const existing = prev.find((r) => r.questionId === questionId);
-      if (existing) {
-        const nextCount = existing.reviewCount + 1;
-        const intervalDays = isMastered ? 7 : 3;
-        return prev.map((r) =>
-          r.questionId === questionId
-            ? {
-                ...r,
-                askedAt: now,
-                reviewCount: nextCount,
-                mastered: isMastered ? true : r.mastered,
-                nextReviewAt: now + intervalDays * DAY_MS,
-              }
-            : r,
-        );
+      if (Object.keys(childPatch).length > 0) {
+        updateActiveChild((c) => ({ ...c, ...childPatch }));
       }
-      return [
-        {
-          questionId,
-          askedAt: now,
-          mastered: isMastered,
-          reviewCount: 1,
-          nextReviewAt: now + (isMastered ? 7 : 3) * DAY_MS,
-        },
-        ...prev,
-      ];
-    });
-  }, []);
-
-  const toggleMastered = useCallback((questionId: string) => {
-    setRecords((prev) => {
-      const existing = prev.find((r) => r.questionId === questionId);
-      if (!existing) {
-        return [
-          {
-            questionId,
-            askedAt: Date.now(),
-            mastered: true,
-            reviewCount: 1,
-            nextReviewAt: Date.now() + 7 * DAY_MS,
-          },
-          ...prev,
-        ];
-      }
-      const nextMastered = !existing.mastered;
-      setProfile((p) => ({
-        ...p,
-        stars: Math.max(0, p.stars + (nextMastered ? 1 : -1)),
-      }));
-      return prev.map((r) =>
-        r.questionId === questionId ? { ...r, mastered: nextMastered } : r,
-      );
-    });
-  }, []);
-
-  const updateProfile = useCallback((patch: Partial<UserProfile>) => {
-    setProfile((prev) => ({ ...prev, ...patch }));
-  }, []);
+    },
+    [updateActiveChild],
+  );
 
   const resetDemo = useCallback(() => {
-    const freshProfile = createDefaultProfile();
-    const freshRecords = createInitialRecords();
-    setProfile(freshProfile);
+    const freshChild = createDefaultChild();
+    setChildren([freshChild]);
+    setActiveChildId(freshChild.id);
+    setAutoEnterChildIdState(null);
+    setAppSettings(createDefaultAppSettings());
     setQuestions(SEED_QUESTIONS);
-    setRecords(freshRecords);
+    setFriends(createInitialFriends());
+    setChallenges(createInitialChallenges());
+    setLastInteractedCardId(null);
+    sessionSeedRef.current = Math.floor(Math.random() * 1_000_000);
     try {
-      window.localStorage.removeItem(STORAGE_KEYS.profile);
-      window.localStorage.removeItem(STORAGE_KEYS.questions);
-      window.localStorage.removeItem(STORAGE_KEYS.records);
+      Object.values(STORAGE_KEYS).forEach((k) => window.localStorage.removeItem(k));
     } catch {
       // Ignore
     }
@@ -714,27 +1122,73 @@ export function useKaiWhyStore() {
     [recordMap],
   );
 
+  // Personalized "今日你知道嗎？" recommendation:
+  // 50% uncollected cards from active child's favorite themes + 30% due spaced-repetition + 20% cross-theme surprise
   const getDailyQuizCard = useCallback(
     (excludeIds: string[] = []): QuestionCard => {
       const excludeSet = new Set(excludeIds);
+      const collectedSet = new Set(records.map((r) => r.questionId));
       const now = Date.now();
 
-      // Priority 1: Due spaced-repetition review card
-      const dueReview = records.find(
-        (r) => !r.mastered && r.nextReviewAt <= now && !excludeSet.has(r.questionId),
+      // 1. Compute top-interest themes from active child's records
+      const themeCounts = new Map<ThemeId, number>();
+      for (const r of records) {
+        const card = questionMap.get(r.questionId);
+        if (card) {
+          themeCounts.set(card.theme, (themeCounts.get(card.theme) ?? 0) + 1);
+        }
+      }
+      const rankedThemes = [...themeCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([theme]) => theme);
+      const favoriteThemes = new Set<ThemeId>(rankedThemes.slice(0, 2));
+
+      // 2. Build the 3 candidate buckets (excluding already shown cards)
+      const available = questions.filter((q) => !excludeSet.has(q.id));
+      const pool = available.length > 0 ? available : questions;
+
+      const favoriteUncollected = pool.filter(
+        (q) =>
+          !collectedSet.has(q.id) &&
+          (favoriteThemes.size === 0 || favoriteThemes.has(q.theme)),
       );
-      if (dueReview) {
-        const card = questionMap.get(dueReview.questionId);
-        if (card) return card;
+
+      const dueSpacedRepetition = records
+        .filter((r) => !r.mastered && r.nextReviewAt <= now && !excludeSet.has(r.questionId))
+        .map((r) => questionMap.get(r.questionId))
+        .filter((c): c is QuestionCard => Boolean(c));
+
+      const crossThemeSurprise = pool.filter(
+        (q) =>
+          !collectedSet.has(q.id) &&
+          (favoriteThemes.size === 0 || !favoriteThemes.has(q.theme)),
+      );
+
+      // Deterministic per-session + per-child + per-step roll (avoids flicker during render)
+      const seed = hashString(
+        `${sessionSeedRef.current}:${effectiveActiveChildId}:${excludeIds.length}`,
+      );
+      const roll = seed % 100; // 0..99
+
+      let chosenBucket: QuestionCard[];
+      if (roll < 50 && favoriteUncollected.length > 0) {
+        chosenBucket = favoriteUncollected;
+      } else if (roll < 80 && dueSpacedRepetition.length > 0) {
+        chosenBucket = dueSpacedRepetition;
+      } else if (crossThemeSurprise.length > 0) {
+        chosenBucket = crossThemeSurprise;
+      } else if (favoriteUncollected.length > 0) {
+        chosenBucket = favoriteUncollected;
+      } else if (dueSpacedRepetition.length > 0) {
+        chosenBucket = dueSpacedRepetition;
+      } else {
+        chosenBucket = pool;
       }
 
-      // Priority 2: Popular nearby cards not yet excluded
-      const candidates = questions.filter((q) => !excludeSet.has(q.id));
-      const pool = candidates.length > 0 ? candidates : questions;
-      const sorted = [...pool].sort((a, b) => b.cityCount - a.cityCount);
-      return sorted[0] ?? SEED_QUESTIONS[0];
+      const pickIdx = hashString(`${seed}:pick`) % chosenBucket.length;
+      return chosenBucket[pickIdx] ?? SEED_QUESTIONS[0];
     },
-    [questions, records, questionMap],
+    [questions, records, questionMap, effectiveActiveChildId],
   );
 
   const getNearbyQuestions = useCallback(
@@ -744,7 +1198,6 @@ export function useKaiWhyStore() {
         (q) => q.cityName['zh-TW'] === userCity || q.cityName['zh-CN'] === userCity,
       );
 
-      // Cold-start automatic fallback: if < 5 local questions, seamlessly broaden to region/global
       const isFallbackScope = sameCity.length < 5;
       const sorted = [...questions]
         .sort((a, b) => b.cityCount - a.cityCount)
@@ -795,7 +1248,21 @@ export function useKaiWhyStore() {
   );
 
   return {
+    // Active child & multi-child state
     profile,
+    children,
+    activeChildId: effectiveActiveChildId,
+    autoEnterChildId,
+    setAutoEnterChildId,
+    selectChild,
+    addChildProfile,
+    updateChildProfile,
+    deleteChildProfile,
+
+    // Community encyclopedia milestones
+    communityTotalQuestions,
+
+    // Knowledge library & personal records
     questions,
     records,
     friends,

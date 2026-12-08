@@ -59,6 +59,31 @@ export type UserProfile = {
   stars: number;
   magicArtCards?: number;
   friendCode?: string;
+  photoDataUrl?: string;
+  avatarEmoji?: string;
+};
+
+export interface ChildAccount {
+  id: string;
+  name: string;
+  avatarEmoji: string;
+  photoDataUrl?: string;
+  ageTier: AgeTier;
+  city: string;
+  friendCode: string;
+  stars: number;
+  magicArtCards: number;
+  dailyAskedCount: number;
+  dailyQuizCount: number;
+  lastActiveDate: string;
+  records: UserCardRecord[];
+}
+
+export interface CommunityMilestone {
+  target: number;
+  badgeEmoji: string;
+  title: LocalizedText;
+  reward: LocalizedText;
 }
 
 export interface Friend {
