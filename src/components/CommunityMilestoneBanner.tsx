@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Gift, Globe2, Sparkles, Trophy } from 'lucide-react';
+import { COMMUNITY_MILESTONES } from '../hooks/useKaiWhyStore';
 import type { Locale } from '../types/kaiwhy';
 
 export interface CommunityMilestoneBannerProps {
@@ -8,70 +9,25 @@ export interface CommunityMilestoneBannerProps {
   compact?: boolean;
 }
 
-interface MilestoneTier {
-  target: number;
-  shortLabel: string;
-  emoji: string;
-  rewardTw: string;
-  rewardCn: string;
-}
-
-const MILESTONES: MilestoneTier[] = [
-  {
-    target: 1000,
-    shortLabel: '1,000',
-    emoji: '🎨',
-    rewardTw: '「🎨 2 張魔法神圖卡」',
-    rewardCn: '「🎨 2 张魔法神图卡」',
-  },
-  {
-    target: 2000,
-    shortLabel: '2,000',
-    emoji: '🌙',
-    rewardTw: '「🌙 星空恐龍特別版晚安電台」',
-    rewardCn: '「🌙 星空恐龙特别版晚安电台」',
-  },
-  {
-    target: 3000,
-    shortLabel: '3,000',
-    emoji: '👑',
-    rewardTw: '「👑 好奇心先鋒小皇冠頭像框」',
-    rewardCn: '「👑 好奇心先锋小皇冠头像框」',
-  },
-  {
-    target: 5000,
-    shortLabel: '5,000',
-    emoji: '📖',
-    rewardTw: '「📖 家庭紀念繪本 PDF 體驗券」',
-    rewardCn: '「📖 家庭纪念绘本 PDF 体验券」',
-  },
-  {
-    target: 10000,
-    shortLabel: '10,000',
-    emoji: '🏆',
-    rewardTw: '「🏆 一萬個為什麼全網名人堂勳章」',
-    rewardCn: '「🏆 一万个为什么全网名人堂勋章」',
-  },
-];
-
 export const CommunityMilestoneBanner: React.FC<
   CommunityMilestoneBannerProps
 > = ({ totalQuestions, locale, compact = false }) => {
   const isTw = locale === 'zh-TW';
 
-  const { nextMilestone, prevTarget, progressPercent, remaining } =
+  const { nextMilestone, prevTarget, progressPercent, remaining, finalTarget } =
     useMemo(() => {
+      const last = COMMUNITY_MILESTONES[COMMUNITY_MILESTONES.length - 1];
       const next =
-        MILESTONES.find((m) => totalQuestions < m.target) ??
-        MILESTONES[MILESTONES.length - 1];
-      const nextIdx = MILESTONES.findIndex((m) => m.target === next.target);
-      const prev = nextIdx > 0 ? MILESTONES[nextIdx - 1].target : 0;
+        COMMUNITY_MILESTONES.find((m) => totalQuestions < m.target) ?? last;
+      const nextIdx = COMMUNITY_MILESTONES.findIndex(
+        (m) => m.target === next.target,
+      );
+      const prev = nextIdx > 0 ? COMMUNITY_MILESTONES[nextIdx - 1].target : 0;
 
-      // Smooth visual progress bar toward the current active milestone
       const span = Math.max(1, next.target - prev);
       const progressed = Math.max(0, totalQuestions - prev);
       const pct =
-        totalQuestions >= MILESTONES[MILESTONES.length - 1].target
+        totalQuestions >= last.target
           ? 100
           : Math.min(99, Math.max(8, Math.round((progressed / span) * 100)));
 
@@ -80,6 +36,7 @@ export const CommunityMilestoneBanner: React.FC<
         prevTarget: prev,
         progressPercent: pct,
         remaining: Math.max(0, next.target - totalQuestions),
+        finalTarget: last.target,
       };
     }, [totalQuestions]);
 
@@ -88,7 +45,8 @@ export const CommunityMilestoneBanner: React.FC<
   );
 
   const inspectedTier =
-    MILESTONES.find((m) => m.target === selectedTarget) ?? nextMilestone;
+    COMMUNITY_MILESTONES.find((m) => m.target === selectedTarget) ??
+    nextMilestone;
   const inspectedUnlocked = totalQuestions >= inspectedTier.target;
 
   return (
@@ -120,8 +78,8 @@ export const CommunityMilestoneBanner: React.FC<
             <Globe2 className="h-3.5 w-3.5" />
             <span>
               {isTw
-                ? '全網共創 · 十萬個為什麼挑戰'
-                : '全网共创 · 十万个为什么挑战'}
+                ? '全網共創 · 十萬個為什麼魔法神圖卡挑戰'
+                : '全网共创 · 十万个为什么魔法神图卡挑战'}
             </span>
           </div>
           <h2
@@ -160,11 +118,11 @@ export const CommunityMilestoneBanner: React.FC<
             <span>
               {remaining > 0
                 ? isTw
-                  ? `距離 ${nextMilestone.target.toLocaleString('en-US')} 題大關還差 ${remaining.toLocaleString('en-US')} 題 · 達成全員送${nextMilestone.rewardTw}！`
-                  : `距离 ${nextMilestone.target.toLocaleString('en-US')} 题大关还差 ${remaining.toLocaleString('en-US')} 题 · 达成全员送${nextMilestone.rewardCn}！`
+                  ? `距離 ${nextMilestone.target.toLocaleString('en-US')} 題大關還差 ${remaining.toLocaleString('en-US')} 題 · 達成送「${nextMilestone.badgeEmoji} ${nextMilestone.reward['zh-TW']}」！`
+                  : `距离 ${nextMilestone.target.toLocaleString('en-US')} 题大关还差 ${remaining.toLocaleString('en-US')} 题 · 达成送「${nextMilestone.badgeEmoji} ${nextMilestone.reward['zh-CN']}」！`
                 : isTw
-                  ? `🎉 太厲害了！全網已達成 10,000 題大滿貫里程碑！`
-                  : `🎉 太厉害了！全网已达成 10,000 题大满贯里程碑！`}
+                  ? `🎉 太厲害了！全網已達成 ${finalTarget.toLocaleString('en-US')} 題十萬個為什麼創世里程碑！`
+                  : `🎉 太厉害了！全网已达成 ${finalTarget.toLocaleString('en-US')} 题十万个为什么创世里程碑！`}
             </span>
           </span>
           <span className="text-xs font-black text-[#0284C7]">
@@ -182,9 +140,9 @@ export const CommunityMilestoneBanner: React.FC<
         </div>
       </div>
 
-      {/* 5 Clickable Milestone Reward Chips */}
-      <div className="relative mt-4 flex flex-wrap items-center gap-2">
-        {MILESTONES.map((tier) => {
+      {/* 6 Responsive Clickable Milestone Reward Chips */}
+      <div className="relative mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        {COMMUNITY_MILESTONES.map((tier) => {
           const unlocked = totalQuestions >= tier.target;
           const isNext = tier.target === nextMilestone.target && !unlocked;
           const isSelected = tier.target === inspectedTier.target;
@@ -195,7 +153,7 @@ export const CommunityMilestoneBanner: React.FC<
               type="button"
               onClick={() => setSelectedTarget(tier.target)}
               data-testid={`milestone-chip-${tier.target}`}
-              className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border-2 px-3 py-1.5 text-xs font-black transition cursor-pointer ${
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-2xl border-2 px-2.5 py-1.5 text-xs font-black transition cursor-pointer ${
                 unlocked
                   ? 'border-[#2EC4B6] bg-[#ECFDF5] text-[#169C8F]'
                   : isSelected
@@ -206,12 +164,12 @@ export const CommunityMilestoneBanner: React.FC<
               }`}
             >
               {unlocked ? (
-                <Check className="h-3.5 w-3.5 stroke-[3]" />
+                <Check className="h-3.5 w-3.5 shrink-0 stroke-[3]" />
               ) : (
-                <span aria-hidden="true">{tier.emoji}</span>
+                <span aria-hidden="true">{tier.badgeEmoji}</span>
               )}
-              <span>
-                {tier.shortLabel}
+              <span className="truncate">
+                {tier.target.toLocaleString('en-US')}
                 {isTw ? ' 題' : ' 题'}
               </span>
             </button>
@@ -225,10 +183,9 @@ export const CommunityMilestoneBanner: React.FC<
           <Sparkles className="h-4 w-4 text-[#FFB703] shrink-0" />
           <span>
             <strong className="text-[#0284C7]">
-              {inspectedTier.target.toLocaleString('en-US')}
-              {isTw ? ' 題獎勵：' : ' 题奖励：'}
+              {inspectedTier.title[locale]}：
             </strong>
-            {isTw ? inspectedTier.rewardTw : inspectedTier.rewardCn}
+            {inspectedTier.badgeEmoji} {inspectedTier.reward[locale]}
           </span>
         </div>
         <span

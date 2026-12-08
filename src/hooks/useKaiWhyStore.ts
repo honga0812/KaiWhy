@@ -34,44 +34,53 @@ export const COMMUNITY_MILESTONES: CommunityMilestone[] = [
     badgeEmoji: '🎨',
     title: { 'zh-TW': '1,000 題里程碑', 'zh-CN': '1,000 题里程碑' },
     reward: {
-      'zh-TW': '全員領 2 張魔法神圖卡',
-      'zh-CN': '全员领 2 张魔法神图卡',
-    },
-  },
-  {
-    target: 2000,
-    badgeEmoji: '🗣️',
-    title: { 'zh-TW': '2,000 題里程碑', 'zh-CN': '2,000 题里程碑' },
-    reward: {
-      'zh-TW': '7 天雙語外教限時體驗',
-      'zh-CN': '7 天双语外教限时体验',
+      'zh-TW': '全員送 2 張魔法神圖卡',
+      'zh-CN': '全员送 2 张魔法神图卡',
     },
   },
   {
     target: 3000,
-    badgeEmoji: '🎟️',
+    badgeEmoji: '🎨',
     title: { 'zh-TW': '3,000 題里程碑', 'zh-CN': '3,000 题里程碑' },
     reward: {
-      'zh-TW': 'Family Pass 85 折感謝券',
-      'zh-CN': 'Family Pass 85 折感谢券',
+      'zh-TW': '全員送 4 張魔法神圖卡',
+      'zh-CN': '全员送 4 张魔法神图卡',
     },
   },
   {
     target: 5000,
-    badgeEmoji: '📖',
+    badgeEmoji: '🎨',
     title: { 'zh-TW': '5,000 題里程碑', 'zh-CN': '5,000 题里程碑' },
     reward: {
-      'zh-TW': '免費匯出 PDF 紀念繪本',
-      'zh-CN': '免费导出 PDF 纪念绘本',
+      'zh-TW': '全員送 6 張魔法神圖卡',
+      'zh-CN': '全员送 6 张魔法神图卡',
     },
   },
   {
     target: 10000,
-    badgeEmoji: '👑',
-    title: { 'zh-TW': '10,000 題萬題盛典', 'zh-CN': '10,000 题万题盛典' },
+    badgeEmoji: '🎨',
+    title: { 'zh-TW': '10,000 題里程碑', 'zh-CN': '10,000 题里程碑' },
     reward: {
-      'zh-TW': '萬題創世元老金框 + 免費 1 個月 VIP',
-      'zh-CN': '万题创世元老金框 + 免费 1 个月 VIP',
+      'zh-TW': '全員送 8 張魔法神圖卡',
+      'zh-CN': '全员送 8 张魔法神图卡',
+    },
+  },
+  {
+    target: 30000,
+    badgeEmoji: '🎨',
+    title: { 'zh-TW': '30,000 題里程碑', 'zh-CN': '30,000 题里程碑' },
+    reward: {
+      'zh-TW': '全員送 10 張魔法神圖卡',
+      'zh-CN': '全员送 10 张魔法神图卡',
+    },
+  },
+  {
+    target: 100000,
+    badgeEmoji: '🏆',
+    title: { 'zh-TW': '100,000 題十萬盛典', 'zh-CN': '100,000 题十万盛典' },
+    reward: {
+      'zh-TW': '全員送 12 張魔法神圖卡 ＋ 十萬個為什麼創世元老勳章',
+      'zh-CN': '全员送 12 张魔法神图卡 ＋ 十万个为什么创世元老勋章',
     },
   },
 ];
