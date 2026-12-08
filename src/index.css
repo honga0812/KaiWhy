@@ -1,0 +1,215 @@
+@import "tailwindcss";
+
+@theme {
+  --color-warm-paper: #FFFDF7;
+  --color-soft-butter: #FFF7E6;
+  --color-sky-wash: #EFF8FF;
+  --color-mint-mist: #ECFDF5;
+
+  --color-sunbeam: #FFB703;
+  --color-sunbeam-dark: #D98A00;
+  --color-coral: #FF6B6B;
+  --color-coral-dark: #D94848;
+  --color-sky-lagoon: #38BDF8;
+  --color-sky-lagoon-dark: #0284C7;
+  --color-meadow-mint: #2EC4B6;
+  --color-meadow-mint-dark: #169C8F;
+  --color-storybook-ink: #1E293B;
+  --color-storybook-muted: #526277;
+
+  --font-rounded: "PingFang TC", "PingFang SC", "SF Pro Rounded", "Nunito", "Quicksand", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --kai-warm-paper: #FFFDF7;
+  --kai-soft-butter: #FFF7E6;
+  --kai-sky-wash: #EFF8FF;
+  --kai-mint-mist: #ECFDF5;
+  --kai-sunbeam: #FFB703;
+  --kai-coral: #FF6B6B;
+  --kai-sky: #38BDF8;
+  --kai-mint: #2EC4B6;
+  --kai-ink: #1E293B;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  background-color: #FFFDF7;
+  color: #1E293B;
+  font-family: "PingFang TC", "PingFang SC", "SF Pro Rounded", "Nunito", "Quicksand", -apple-system, BlinkMacSystemFont, sans-serif;
+  line-height: 1.6;
+  overflow-x: hidden;
+}
+
+/* Tactile 3D "Squishy Toy" Buttons */
+.btn-squishy {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 24px;
+  font-weight: 800;
+  transition: transform 120ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 120ms ease, filter 120ms ease;
+  user-select: none;
+  cursor: pointer;
+}
+
+.btn-squishy:active:not(:disabled) {
+  transform: translateY(4px);
+}
+
+.btn-squishy:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-squishy-amber {
+  background-color: #FFB703;
+  color: #1E293B;
+  box-shadow: 0 6px 0 #D98A00;
+}
+.btn-squishy-amber:hover:not(:disabled) {
+  filter: brightness(1.03);
+}
+.btn-squishy-amber:active:not(:disabled) {
+  box-shadow: 0 2px 0 #D98A00;
+}
+
+.btn-squishy-coral {
+  background-color: #FF6B6B;
+  color: #FFFDF7;
+  box-shadow: 0 6px 0 #D94848;
+}
+.btn-squishy-coral:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+.btn-squishy-coral:active:not(:disabled) {
+  box-shadow: 0 2px 0 #D94848;
+}
+
+.btn-squishy-sky {
+  background-color: #38BDF8;
+  color: #FFFDF7;
+  box-shadow: 0 6px 0 #0284C7;
+}
+.btn-squishy-sky:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+.btn-squishy-sky:active:not(:disabled) {
+  box-shadow: 0 2px 0 #0284C7;
+}
+
+.btn-squishy-mint {
+  background-color: #2EC4B6;
+  color: #FFFDF7;
+  box-shadow: 0 6px 0 #169C8F;
+}
+.btn-squishy-mint:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+.btn-squishy-mint:active:not(:disabled) {
+  box-shadow: 0 2px 0 #169C8F;
+}
+
+.btn-squishy-paper {
+  background-color: #FFFDF7;
+  color: #1E293B;
+  border: 2px solid #E8DFC8;
+  box-shadow: 0 5px 0 #DFD3B8;
+}
+.btn-squishy-paper:hover:not(:disabled) {
+  background-color: #FFF7E6;
+}
+.btn-squishy-paper:active:not(:disabled) {
+  box-shadow: 0 1px 0 #DFD3B8;
+}
+
+/* Storybook card surface */
+.storybook-card {
+  background-color: #FFFDF7;
+  border: 2px solid #F0E6CE;
+  border-radius: 28px;
+  box-shadow: 0 10px 28px -8px rgba(30, 41, 59, 0.08), 0 4px 0 #EFE4CA;
+}
+
+/* Playful animations */
+@keyframes kai-breathe {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.45), 0 7px 0 #D94848;
+  }
+  50% {
+    transform: scale(1.03);
+    box-shadow: 0 0 0 14px rgba(255, 107, 107, 0), 0 7px 0 #D94848;
+  }
+}
+
+.animate-kai-breathe {
+  animation: kai-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes kai-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-kai-float {
+  animation: kai-float 3.2s ease-in-out infinite;
+}
+
+@keyframes kai-magic-flip {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) rotateY(-18deg) scale(0.94);
+  }
+  65% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(4deg) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(0deg) scale(1);
+  }
+}
+
+.animate-magic-flip {
+  animation: kai-magic-flip 0.65s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+@keyframes kai-pop {
+  0% {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-kai-pop {
+  animation: kai-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+/* Hide scrollbars on horizontal carousels while keeping scroll functional */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

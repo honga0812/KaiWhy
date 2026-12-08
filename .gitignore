@@ -1,0 +1,25 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Secrets & environment files (NEVER commit)
+.env
+.env.*
+server/.env
+server/.env.*
+
+# Python / backend runtime & cache
+server/.venv/
+.venv/
+venv/
+server/.cache/
+**/__pycache__/
+*.pyc
+*.pyo
+
+# OS & logs
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
