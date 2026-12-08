@@ -63,11 +63,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-label="KaiWhy Home"
             title={isTW ? '點一下回到首頁或重播魔法開場' : '点一下回到首页或重播魔法开场'}
           >
-            <div className="w-14 h-14 rounded-2xl flex items-center justify-center group-active:scale-95 transition-transform">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center group-active:scale-95 transition-transform shrink-0">
               <img
                 src="./logo.png"
                 alt="KaiWhy"
-                className="w-14 h-14 object-contain drop-shadow-[0_3px_6px_rgba(30,41,59,0.14)]"
+                className="w-14 h-14 sm:w-16 sm:h-16 object-contain drop-shadow-[0_4px_8px_rgba(30,41,59,0.16)]"
               />
             </div>
             <div className="text-left">
