@@ -61,6 +61,10 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [seenQuizIds, setSeenQuizIds] = useState<string[]>([]);
+  const [currentQuizCardId, setCurrentQuizCardId] = useState<string>(
+    () => getDailyQuizCard([]).id,
+  );
+  const lastQuizChildIdRef = useRef<string>(activeChildId);
   const [showSplash, setShowSplash] = useState(true);
   const [isProfilePickerOpen, setIsProfilePickerOpen] = useState(false);
   const [isBlockingLaunchPicker, setIsBlockingLaunchPicker] = useState(false);
@@ -90,9 +94,18 @@ export function App() {
     [collectedCards],
   );
 
+  // Only re-pick the Daily Quiz card when switching to a different child (never when records update on KnowIt/OralEval)
+  useEffect(() => {
+    if (lastQuizChildIdRef.current !== activeChildId) {
+      lastQuizChildIdRef.current = activeChildId;
+      setSeenQuizIds([]);
+      setCurrentQuizCardId(getDailyQuizCard([]).id);
+    }
+  }, [activeChildId, getDailyQuizCard]);
+
   const dailyQuizCard = useMemo(
-    () => getDailyQuizCard(seenQuizIds),
-    [getDailyQuizCard, seenQuizIds],
+    () => getCardById(currentQuizCardId) ?? questions[0] ?? getDailyQuizCard([]),
+    [currentQuizCardId, getCardById, questions, getDailyQuizCard],
   );
 
   const nearby = useMemo(() => getNearbyQuestions(8), [getNearbyQuestions]);
@@ -104,11 +117,14 @@ export function App() {
   }, [profile.locale, updateProfile]);
 
   const handleNextQuiz = useCallback(() => {
-    setSeenQuizIds((prev) => {
-      const next = [...prev, dailyQuizCard.id];
-      return next.length >= questions.length ? [] : next;
-    });
-  }, [dailyQuizCard.id, questions.length]);
+    const nextSeen =
+      seenQuizIds.length + 1 >= questions.length
+        ? []
+        : [...seenQuizIds, dailyQuizCard.id];
+    setSeenQuizIds(nextSeen);
+    const nextCard = getDailyQuizCard(nextSeen);
+    setCurrentQuizCardId(nextCard.id);
+  }, [seenQuizIds, dailyQuizCard.id, questions.length, getDailyQuizCard]);
 
   const handleKnowIt = useCallback(
     (card: QuestionCard) => {

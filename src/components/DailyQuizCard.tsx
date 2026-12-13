@@ -1,5 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Loader2, Mic, RefreshCw, Sparkles, Square, Star, Volume2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  Keyboard,
+  Loader2,
+  Mic,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Square,
+  Star,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { getCopy, t, THEME_MAP } from '../data/i18n';
 import { evaluateSpokenAnswer, type OralEvalResponse } from '../services/aiBackendClient';
 import { getCardArtDataUrl } from '../services/cardArtGenerator';
@@ -44,6 +56,10 @@ export const DailyQuizCard: React.FC<DailyQuizCardProps> = ({
   const [verified, setVerified] = useState(false);
   const [isSpeakingVerify, setIsSpeakingVerify] = useState(false);
   const [oralPhase, setOralPhase] = useState<'idle' | 'recording' | 'evaluating'>('idle');
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [oralHint, setOralHint] = useState<string | null>(null);
+  const [showTypedOral, setShowTypedOral] = useState(false);
+  const [typedOralText, setTypedOralText] = useState('');
   const [oralResult, setOralResult] = useState<OralEvalResponse | null>(null);
   const recorderRef = useRef<AudioRecorderHandle | null>(null);
 
@@ -51,10 +67,74 @@ export const DailyQuizCard: React.FC<DailyQuizCardProps> = ({
     setVerified(false);
     setIsSpeakingVerify(false);
     setOralPhase('idle');
+    setRecordingSeconds(0);
+    setOralHint(null);
+    setShowTypedOral(false);
+    setTypedOralText('');
     setOralResult(null);
     recorderRef.current?.cancel();
     recorderRef.current = null;
   }, [card.id]);
+
+  // Live recording timer (0:00, 0:01, ...)
+  useEffect(() => {
+    if (oralPhase !== 'recording') {
+      setRecordingSeconds(0);
+      return;
+    }
+    setRecordingSeconds(0);
+    const id = window.setInterval(() => {
+      setRecordingSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [oralPhase]);
+
+  const formatDuration = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = String(sec % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  const handleCancelRecording = () => {
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    setOralPhase('idle');
+    setRecordingSeconds(0);
+  };
+
+  const handleTypedOralSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = typedOralText.trim();
+    if (!trimmed) return;
+    speechService.unlockAudio();
+    const isClose = trimmed.length >= 4;
+    const shortVerify = t(tier.shortVerifyZh, locale);
+    const evalRes: OralEvalResponse = {
+      childSaid: trimmed,
+      isClose,
+      score: isClose ? 92 : 82,
+      starsAwarded: isClose ? 2 : 1,
+      feedbackText:
+        locale === 'zh-TW'
+          ? `你好棒，很清楚地說出了自己的想法！${shortVerify}`
+          : `你好棒，很清楚地说出了自己的想法！${shortVerify}`,
+    };
+    setOralResult(evalRes);
+    setVerified(true);
+    setShowTypedOral(false);
+    setOralHint(null);
+    setTypedOralText('');
+    if (onOralEvaluated) {
+      onOralEvaluated(card, evalRes);
+    } else {
+      onKnowIt(card);
+      speechService.speak(evalRes.feedbackText, {
+        lang: locale,
+        onStart: () => setIsSpeakingVerify(true),
+        onEnd: () => setIsSpeakingVerify(false),
+      });
+    }
+  };
 
   const handleOralToggle = async () => {
     if (oralPhase === 'evaluating') return;
@@ -69,10 +149,16 @@ export const DailyQuizCard: React.FC<DailyQuizCardProps> = ({
         return;
       }
       setOralPhase('evaluating');
+      setOralHint(null);
       try {
         const blob = await handle.stop();
-        if (!blob || blob.size < 600) {
-          setOralPhase('idle');
+        if (!blob || blob.size < 400) {
+          setOralHint(
+            locale === 'zh-TW'
+              ? '剛剛錄音時間太短囉，靠近麥克風多說幾秒，或直接打字說給老師聽！'
+              : '刚刚录音时间太短哦，靠近麦克风多说几秒，或直接打字说给老师听！',
+          );
+          setShowTypedOral(true);
           return;
         }
         const evalRes = await evaluateSpokenAnswer({
@@ -83,6 +169,8 @@ export const DailyQuizCard: React.FC<DailyQuizCardProps> = ({
         });
         setOralResult(evalRes);
         setVerified(true);
+        setShowTypedOral(false);
+        setOralHint(null);
         if (onOralEvaluated) {
           onOralEvaluated(card, evalRes);
         } else {
@@ -94,7 +182,12 @@ export const DailyQuizCard: React.FC<DailyQuizCardProps> = ({
           });
         }
       } catch {
-        handleKnowIt();
+        setOralHint(
+          locale === 'zh-TW'
+            ? '目前語音評分服務暫時無法連線，可以直接打字說給老師聽喔！'
+            : '目前语音评分服务暂时无法连接，可以直接打字说给老师听哦！',
+        );
+        setShowTypedOral(true);
       } finally {
         setOralPhase('idle');
       }
@@ -102,15 +195,27 @@ export const DailyQuizCard: React.FC<DailyQuizCardProps> = ({
     }
 
     if (!speechService.isMicRecordingSupported()) {
-      handleKnowIt();
+      setOralHint(
+        locale === 'zh-TW'
+          ? '麥克風錄音需要在 HTTPS 或 localhost 環境並允許權限；你可以先直接打字說給老師聽！'
+          : '麦克风录音需要在 HTTPS 或 localhost 环境并允许权限；你可以先直接打字说给老师听！',
+      );
+      setShowTypedOral(true);
       return;
     }
     try {
+      setOralHint(null);
+      setShowTypedOral(false);
       const handle = await speechService.startAudioRecording();
       recorderRef.current = handle;
       setOralPhase('recording');
     } catch {
-      handleKnowIt();
+      setOralHint(
+        locale === 'zh-TW'
+          ? '沒有取得麥克風權限（若用手機區域網 HTTP 連線請改用 HTTPS / localhost），也可以直接打字說給老師聽！'
+          : '没有取得麦克风权限（若用手机局域网 HTTP 连接请改用 HTTPS / localhost），也可以直接打字说给老师听！',
+      );
+      setShowTypedOral(true);
     }
   };
 
@@ -260,45 +365,121 @@ export const DailyQuizCard: React.FC<DailyQuizCardProps> = ({
                 </button>
               </div>
 
-              {/* Optional AI Oral Answer Check ("🎤 我來說給老師聽") */}
-              <button
-                type="button"
-                onClick={() => void handleOralToggle()}
-                disabled={oralPhase === 'evaluating'}
-                className={`btn-squishy w-full min-h-[52px] px-4 py-2.5 text-sm sm:text-base ${
-                  oralPhase === 'recording' ? 'btn-squishy-coral' : 'btn-squishy-sky'
-                }`}
-                data-testid="daily-quiz-oral-btn"
-              >
-                {oralPhase === 'recording' ? (
-                  <>
-                    <Square className="w-4 h-4 fill-current" />
-                    <span>
-                      {locale === 'zh-TW'
-                        ? '講完了！點這裡讓老師評分點評'
-                        : '讲完了！点这里让老师评分点评'}
+              {/* Live Recording Banner with Timer + Big Coral Submit Button */}
+              {oralPhase === 'recording' ? (
+                <div
+                  className="animate-kai-pop rounded-[22px] bg-[#FFF0F2] border-2 border-[#FF6B6B]/55 p-3.5 space-y-3"
+                  data-testid="oral-recording-banner"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm sm:text-base font-black text-[#D94848]">
+                      <span className="relative flex h-3 w-3">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF6B6B] opacity-75" />
+                        <span className="relative inline-flex rounded-full h-3 w-3 bg-[#FF6B6B]" />
+                      </span>
+                      <span>
+                        {locale === 'zh-TW'
+                          ? '正在錄音中，大聲說出你的想法吧！'
+                          : '正在录音中，大声说出你的想法吧！'}
+                      </span>
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#FF6B6B]/40 text-sm font-black text-[#D94848] tabular-nums">
+                      {formatDuration(recordingSeconds)}
                     </span>
-                  </>
-                ) : oralPhase === 'evaluating' ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>
-                      {locale === 'zh-TW'
-                        ? '老師正在認真聽你的回答...'
-                        : '老师正在认真听你的回答...'}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Mic className="w-4 h-4" />
-                    <span>
-                      {locale === 'zh-TW'
-                        ? '🎤 我來說給老師聽（AI 語音鼓勵點評）'
-                        : '🎤 我来说给老师听（AI 语音鼓励点评）'}
-                    </span>
-                  </>
-                )}
-              </button>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleOralToggle()}
+                      className="btn-squishy btn-squishy-coral flex-1 min-h-[56px] px-4 py-2.5 text-base sm:text-lg"
+                      data-testid="daily-quiz-oral-btn"
+                    >
+                      <Square className="w-4 h-4 fill-current" />
+                      <span>
+                        {locale === 'zh-TW'
+                          ? '說完了，送給老師點評！'
+                          : '说完了，送给老师点评！'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelRecording}
+                      className="btn-squishy btn-squishy-paper min-h-[56px] px-3.5 text-sm text-[#526277]"
+                      aria-label={locale === 'zh-TW' ? '取消錄音' : '取消录音'}
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleOralToggle()}
+                  disabled={oralPhase === 'evaluating'}
+                  className="btn-squishy btn-squishy-sky w-full min-h-[52px] px-4 py-2.5 text-sm sm:text-base"
+                  data-testid="daily-quiz-oral-btn"
+                >
+                  {oralPhase === 'evaluating' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>
+                        {locale === 'zh-TW'
+                          ? '老師正在認真聽你的回答...'
+                          : '老师正在认真听你的回答...'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-4 h-4" />
+                      <span>
+                        {locale === 'zh-TW'
+                          ? '🎤 我來說給老師聽（AI 語音鼓勵點評）'
+                          : '🎤 我来说给老师听（AI 语音鼓励点评）'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {/* Friendly Warm Hint + Inline "直接打字說給老師聽" Fallback (NEVER jumps away!) */}
+              {(oralHint || showTypedOral) && oralPhase === 'idle' && (
+                <div
+                  className="animate-kai-pop rounded-[22px] bg-[#FFF7E6] border-2 border-[#FFB703]/55 p-3.5 space-y-2.5"
+                  data-testid="oral-typed-fallback"
+                >
+                  {oralHint && (
+                    <p className="text-xs sm:text-sm font-extrabold text-[#9A5B00] leading-relaxed">
+                      💡 {oralHint}
+                    </p>
+                  )}
+                  <form onSubmit={handleTypedOralSubmit} className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1">
+                      <Keyboard className="w-4 h-4 text-[#8A99AD] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={typedOralText}
+                        onChange={(e) => setTypedOralText(e.target.value)}
+                        placeholder={
+                          locale === 'zh-TW'
+                            ? '直接打字說給老師聽（例如：因為太陽光...）'
+                            : '直接打字说给老师听（例如：因为太阳光...）'
+                        }
+                        className="w-full min-h-[48px] pl-10 pr-3.5 rounded-2xl bg-white border-2 border-[#E8DFC8] focus:border-[#38BDF8] focus:outline-none text-sm sm:text-base font-bold text-[#1E293B]"
+                        data-testid="oral-typed-input"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={!typedOralText.trim()}
+                      className="btn-squishy btn-squishy-mint min-h-[48px] px-4 text-sm sm:text-base shrink-0"
+                      data-testid="oral-typed-submit"
+                    >
+                      <Send className="w-4 h-4" />
+                      <span>{locale === 'zh-TW' ? '送給老師點評' : '送给老师点评'}</span>
+                    </button>
+                  </form>
+                </div>
+              )}
             </div>
           ) : (
             <div

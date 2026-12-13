@@ -11,10 +11,9 @@ export interface SplashWelcomeProps {
 
 /**
  * Synthesizes a warm Nintendo/storybook chime sequence via Web Audio API:
- * 1) Book-open warm chord (0.05s)
- * 2) 4 ascending marimba pops for the 4 peeking kids (0.48s - 0.96s)
- * 3) Shimmering harp C-major arpeggio for the center glowing lightbulb-planet (1.10s)
- * 4) Bright bell sparkles for the top "?" speech bubbles & stars (1.62s)
+ * 1) Book + kids + glowing planet warm chord (0.05s)
+ * 2) 3 ascending playful chime pops synced to float-1, float-2, float-3 (0.55s, 0.85s, 1.15s)
+ * 3) Bright bell sparkle flourish (1.42s)
  */
 function playSplashSfx(ctxRef: React.MutableRefObject<AudioContext | null>): boolean {
   if (typeof window === 'undefined') return false;
@@ -56,25 +55,19 @@ function playSplashSfx(ctxRef: React.MutableRefObject<AudioContext | null>): boo
       osc.stop(now + startOffset + duration + 0.03);
     };
 
-    // Phase 1: Soft book-open chime (C4 + G4)
-    playTone(261.63, 0.05, 0.42, 'sine', 0.11);
-    playTone(392.0, 0.12, 0.38, 'triangle', 0.08);
+    // Phase 1: Soft book-open warm chord (C4 + G4 + E5)
+    playTone(261.63, 0.05, 0.5, 'sine', 0.11);
+    playTone(392.0, 0.12, 0.46, 'triangle', 0.08);
+    playTone(523.25, 0.22, 0.42, 'sine', 0.07);
 
-    // Phase 2: 4 ascending marimba pops for the 4 peeking kids
-    const kidNotes = [523.25, 587.33, 659.25, 783.99]; // C5, D5, E5, G5
-    kidNotes.forEach((freq, i) => {
-      playTone(freq, 0.48 + i * 0.16, 0.22, 'triangle', 0.12);
-    });
+    // Phase 2: 3 ascending marimba pops synced to float-1, float-2, float-3
+    playTone(659.25, 0.56, 0.28, 'triangle', 0.12); // E5 (left star & yellow ?)
+    playTone(783.99, 0.86, 0.3, 'triangle', 0.12); // G5 (center coral ?)
+    playTone(1046.5, 1.16, 0.36, 'triangle', 0.12); // C6 (right mint ? & star)
 
-    // Phase 3: Shimmering harp C-major arpeggio for the spinning lightbulb-planet
-    const harpNotes = [523.25, 659.25, 783.99, 987.77, 1046.5];
-    harpNotes.forEach((freq, i) => {
-      playTone(freq, 1.12 + i * 0.08, 0.45, 'sine', 0.09);
-    });
-
-    // Phase 4: Bright bell sparkle for the top "?" marks & stars
-    playTone(1318.51, 1.62, 0.45, 'sine', 0.08); // E6
-    playTone(1567.98, 1.74, 0.55, 'sine', 0.08); // G6
+    // Phase 3: Shimmering bell sparkle finish
+    playTone(1318.51, 1.38, 0.45, 'sine', 0.08); // E6
+    playTone(1567.98, 1.5, 0.55, 'sine', 0.08); // G6
 
     return true;
   } catch {
@@ -122,7 +115,7 @@ export const SplashWelcome: React.FC<SplashWelcomeProps> = ({ locale, onComplete
   useEffect(() => {
     setAnimFinished(false);
     playSplashSfx(audioCtxRef);
-    const doneTimer = window.setTimeout(() => setAnimFinished(true), 2100);
+    const doneTimer = window.setTimeout(() => setAnimFinished(true), 1700);
     return () => {
       window.clearTimeout(doneTimer);
     };
@@ -151,145 +144,98 @@ export const SplashWelcome: React.FC<SplashWelcomeProps> = ({ locale, onComplete
       data-testid="splash-welcome"
     >
       <style>{`
-        @keyframes kw-book-rise {
-          0% { opacity: 0; transform: translateY(34px) scale(0.88); }
-          65% { opacity: 1; transform: translateY(-4px) scale(1.02); }
+        @keyframes kw-base-rise {
+          0% { opacity: 0; transform: translateY(34px) scale(0.84); }
+          62% { opacity: 1; transform: translateY(-6px) scale(1.03); }
           100% { opacity: 1; transform: translateY(0) scale(1); }
         }
-        @keyframes kw-kid-peek {
-          0% { opacity: 0; transform: translateY(28px) scale(0.76); }
-          62% { opacity: 1; transform: translateY(-6px) scale(1.07); }
-          100% { opacity: 1; transform: translateY(0) scale(1); }
-        }
-        @keyframes kw-bulb-rise {
-          0% { opacity: 0; transform: translateY(36px) scale(0.55) rotate(-14deg); }
-          65% { opacity: 1; transform: translateY(-6px) scale(1.06) rotate(5deg); }
-          100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-        }
-        @keyframes kw-marks-pop {
-          0% { opacity: 0; transform: translateY(18px) scale(0.5); }
-          65% { opacity: 1; transform: translateY(-5px) scale(1.08); }
-          100% { opacity: 1; transform: translateY(0) scale(1); }
-        }
-        @keyframes kw-unified-in {
-          0% { opacity: 0; }
-          100% { opacity: 1; }
-        }
-        @keyframes kw-live-float {
+        @keyframes kw-base-breathe {
           0%, 100% { transform: translateY(0px) scale(1); }
-          50% { transform: translateY(-5px) scale(1.015); }
+          50% { transform: translateY(-4px) scale(1.012); }
+        }
+        @keyframes kw-float-pop {
+          0% { opacity: 0; transform: translateY(24px) scale(0.68); }
+          64% { opacity: 1; transform: translateY(-7px) scale(1.06); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes kw-float-idle-a {
+          0%, 100% { transform: translateY(0px) rotate(0deg); }
+          50% { transform: translateY(-6px) rotate(-1.2deg); }
+        }
+        @keyframes kw-float-idle-b {
+          0%, 100% { transform: translateY(0px) rotate(0deg); }
+          50% { transform: translateY(-8px) rotate(1deg); }
+        }
+        @keyframes kw-float-idle-c {
+          0%, 100% { transform: translateY(0px) rotate(0deg); }
+          50% { transform: translateY(-6px) rotate(1.4deg); }
         }
         @keyframes kw-glow-pulse {
-          0%, 100% { opacity: 0.45; transform: scale(0.95); }
-          50% { opacity: 0.8; transform: scale(1.06); }
+          0%, 100% { opacity: 0.45; transform: scale(0.94); }
+          50% { opacity: 0.82; transform: scale(1.08); }
         }
       `}</style>
 
-      {/* Hero 3A Logo Stage — Layered Animation of Actual Logo Elements */}
+      {/* Hero 3A Logo Stage — 4 Pixel-Perfect Intact 1024x1024 Transparent PNG Layers (ZERO clip-path) */}
       <div
         key={runKey}
         className="relative w-64 h-64 sm:w-80 sm:h-80 flex items-center justify-center"
       >
-        {/* Warm sunlit aura behind the center lightbulb-planet */}
+        {/* Warm sunlit radial halo pulsing behind the center lightbulb-planet */}
         <div
           aria-hidden="true"
-          style={{ animation: 'kw-glow-pulse 2.8s ease-in-out 1.05s infinite both' }}
+          style={{ animation: 'kw-glow-pulse 2.8s ease-in-out 200ms infinite both' }}
           className="absolute w-44 h-44 sm:w-56 sm:h-56 -translate-y-4 rounded-full bg-radial from-[#FFD166]/45 via-[#FFB703]/18 to-transparent blur-2xl pointer-events-none"
         />
 
-        {/* Phase 1 (0.00s - 0.45s): Open Storybook Base */}
+        {/* Layer 1 (0.00s - 0.65s): Intact Open Storybook + 4 Kids + Lightbulb-Planet */}
         <img
-          src="./logo.png"
-          alt=""
-          aria-hidden="true"
-          style={{
-            clipPath: 'polygon(6% 52%, 95% 52%, 95% 90%, 6% 90%)',
-            animation: 'kw-book-rise 450ms cubic-bezier(0.34, 1.56, 0.64, 1) 0ms both',
-          }}
-          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-        />
-
-        {/* Phase 2 (0.45s - 1.15s): 4 Kids Peeking Out One By One */}
-        {/* Kid 1: Far Left (girl with pigtails & round glasses) */}
-        <img
-          src="./logo.png"
-          alt=""
-          aria-hidden="true"
-          style={{
-            clipPath: 'polygon(4% 37%, 26% 37%, 26% 58%, 4% 58%)',
-            animation: 'kw-kid-peek 420ms cubic-bezier(0.34, 1.56, 0.64, 1) 450ms both',
-          }}
-          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-        />
-        {/* Kid 2: Inner Left (boy in blue cap) */}
-        <img
-          src="./logo.png"
-          alt=""
-          aria-hidden="true"
-          style={{
-            clipPath: 'polygon(24% 38%, 44% 38%, 44% 56%, 24% 56%)',
-            animation: 'kw-kid-peek 420ms cubic-bezier(0.34, 1.56, 0.64, 1) 610ms both',
-          }}
-          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-        />
-        {/* Kid 3: Inner Right (boy pointing up) */}
-        <img
-          src="./logo.png"
-          alt=""
-          aria-hidden="true"
-          style={{
-            clipPath: 'polygon(58% 40%, 76% 40%, 76% 56%, 58% 56%)',
-            animation: 'kw-kid-peek 420ms cubic-bezier(0.34, 1.56, 0.64, 1) 770ms both',
-          }}
-          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-        />
-        {/* Kid 4: Far Right (boy waving) */}
-        <img
-          src="./logo.png"
-          alt=""
-          aria-hidden="true"
-          style={{
-            clipPath: 'polygon(75% 39%, 96% 39%, 96% 57%, 75% 57%)',
-            animation: 'kw-kid-peek 420ms cubic-bezier(0.34, 1.56, 0.64, 1) 930ms both',
-          }}
-          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-        />
-
-        {/* Phase 3 (1.05s - 1.65s): Center Glowing Lightbulb-Planet Rising & Rotating */}
-        <img
-          src="./logo.png"
-          alt=""
-          aria-hidden="true"
-          style={{
-            clipPath: 'polygon(33% 29%, 70% 29%, 70% 60%, 33% 60%)',
-            transformOrigin: '52% 45%',
-            animation: 'kw-bulb-rise 600ms cubic-bezier(0.34, 1.56, 0.64, 1) 1050ms both',
-          }}
-          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-        />
-
-        {/* Phase 4 (1.55s - 2.10s): Top "?" Speech Bubbles & Golden Stars Pop Up */}
-        <img
-          src="./logo.png"
-          alt=""
-          aria-hidden="true"
-          style={{
-            clipPath: 'polygon(28% 12%, 78% 12%, 78% 36%, 28% 36%)',
-            transformOrigin: '52% 28%',
-            animation: 'kw-marks-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) 1550ms both',
-          }}
-          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-        />
-
-        {/* Unified Crisp Full Logo settles seamlessly at 2.02s with gentle live idle float */}
-        <img
-          src="./logo.png"
+          src="./logo-layer-base.png"
           alt="KaiWhy"
           style={{
             animation:
-              'kw-unified-in 260ms ease-out 2000ms both, kw-live-float 3.4s ease-in-out 2260ms infinite',
+              'kw-base-rise 650ms cubic-bezier(0.34, 1.56, 0.64, 1) 0ms both, kw-base-breathe 3.6s ease-in-out 750ms infinite',
           }}
-          className="relative z-10 w-full h-full object-contain drop-shadow-[0_14px_24px_rgba(30,41,59,0.14)]"
+          className="absolute inset-0 w-full h-full object-contain drop-shadow-[0_14px_24px_rgba(30,41,59,0.14)] pointer-events-none"
+        />
+
+        {/* Layer 2 (0.55s): Intact Left Golden Star + Yellow "?" Speech Bubble */}
+        <img
+          src="./logo-layer-float-1.png"
+          alt=""
+          aria-hidden="true"
+          style={{
+            transformOrigin: '38% 28%',
+            animation:
+              'kw-float-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) 550ms both, kw-float-idle-a 3.0s ease-in-out 1120ms infinite',
+          }}
+          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+        />
+
+        {/* Layer 3 (0.85s): Intact Center Coral "?" Speech Bubble */}
+        <img
+          src="./logo-layer-float-2.png"
+          alt=""
+          aria-hidden="true"
+          style={{
+            transformOrigin: '52% 22%',
+            animation:
+              'kw-float-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) 850ms both, kw-float-idle-b 3.3s ease-in-out 1420ms infinite',
+          }}
+          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+        />
+
+        {/* Layer 4 (1.15s): Intact Right Mint "?" Speech Bubble + Right Golden Star */}
+        <img
+          src="./logo-layer-float-3.png"
+          alt=""
+          aria-hidden="true"
+          style={{
+            transformOrigin: '66% 28%',
+            animation:
+              'kw-float-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) 1150ms both, kw-float-idle-c 3.1s ease-in-out 1720ms infinite',
+          }}
+          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
         />
       </div>
 
