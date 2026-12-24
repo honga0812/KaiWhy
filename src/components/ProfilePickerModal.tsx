@@ -3,6 +3,7 @@ import {
   Camera,
   Check,
   Crown,
+  Pencil,
   Plus,
   ShieldCheck,
   Sparkles,
@@ -31,6 +32,10 @@ export interface ProfilePickerModalProps {
     avatarEmoji: string;
     photoDataUrl?: string;
   }) => { ok: boolean; requiresPro?: boolean; child?: ChildAccount };
+  onUpdateChild?: (
+    id: string,
+    patch: Partial<Pick<ChildAccount, 'name' | 'ageTier' | 'city' | 'avatarEmoji' | 'photoDataUrl'>>,
+  ) => void;
   onOpenPaywall: (feature?: string) => void;
   onClose?: () => void;
 }
@@ -39,7 +44,7 @@ const ANIMAL_AVATARS = ['🦊', '🐼', '🦁', '🐰', '🦖', '🦉', '🐶', 
 const AGE_TIERS: AgeTier[] = ['3-5', '6-8', '9+'];
 
 /**
- * Center-crops any uploaded image into a 180x180 square JPEG dataURL via HTML5 <canvas>.
+ * Center-crops any uploaded image into a 200x200 square JPEG dataURL via HTML5 <canvas>.
  * 100% local in-browser processing — zero cloud upload, zero PII leakage.
  */
 function compressPhotoToDataUrl(file: File): Promise<string> {
@@ -50,7 +55,7 @@ function compressPhotoToDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('decode-failed'));
       img.onload = () => {
-        const size = 180;
+        const size = 200;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
@@ -63,7 +68,7 @@ function compressPhotoToDataUrl(file: File): Promise<string> {
         const sx = (img.width - minDim) / 2;
         const sy = (img.height - minDim) / 2;
         ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
       };
       img.src = String(reader.result);
     };
@@ -82,11 +87,16 @@ export const ProfilePickerModal: React.FC<ProfilePickerModalProps> = ({
   onSelectChild,
   onSetAutoEnter,
   onAddChild,
+  onUpdateChild,
   onOpenPaywall,
   onClose,
 }) => {
   const isTW = locale === 'zh-TW';
   const [showAddForm, setShowAddForm] = useState(false);
+  const [editingChildId, setEditingChildId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editEmoji, setEditEmoji] = useState('🦊');
+  const [photoUpdatedToast, setPhotoUpdatedToast] = useState<string | null>(null);
   const [rememberDefault, setRememberDefault] = useState<boolean>(Boolean(autoEnterChildId));
   const [newName, setNewName] = useState('');
   const [newAgeTier, setNewAgeTier] = useState<AgeTier>('3-5');
@@ -156,6 +166,51 @@ export const ProfilePickerModal: React.FC<ProfilePickerModalProps> = ({
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  const handleExistingChildPhotoChange = async (
+    child: ChildAccount,
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUpdateChild) return;
+    try {
+      const dataUrl = await compressPhotoToDataUrl(file);
+      onUpdateChild(child.id, { photoDataUrl: dataUrl });
+      setFormHint(null);
+      setPhotoUpdatedToast(
+        isTW
+          ? `已更新「${child.name}」的專屬大頭貼！（僅存本機裝置）`
+          : `已更新「${child.name}」的专属头像照！（仅存本机装置）`,
+      );
+    } catch {
+      setFormHint(
+        isTW ? '這張圖片沒辦法讀取，換一張試試看吧！' : '这张图片没办法读取，换一张试试看吧！',
+      );
+    }
+  };
+
+  const handleOpenEditChild = (child: ChildAccount, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingChildId(child.id);
+    setEditName(child.name);
+    setEditEmoji(child.avatarEmoji || '🦊');
+    setFormHint(null);
+  };
+
+  const handleSaveEditChild = (child: ChildAccount, e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!onUpdateChild) return;
+    const trimmed = editName.trim();
+    if (!trimmed) {
+      setFormHint(isTW ? '小朋友名字不能空白喔！' : '小朋友名字不能空白哦！');
+      return;
+    }
+    onUpdateChild(child.id, { name: trimmed, avatarEmoji: editEmoji });
+    setEditingChildId(null);
+    setFormHint(null);
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
@@ -251,65 +306,218 @@ export const ProfilePickerModal: React.FC<ProfilePickerModalProps> = ({
         </div>
       )}
 
+      {/* Photo Updated Confirmation Toast */}
+      {photoUpdatedToast && (
+        <div
+          className="animate-kai-pop rounded-2xl bg-[#ECFDF5] border-2 border-[#2EC4B6]/60 px-4 py-2.5 flex items-center justify-between gap-2 text-sm font-black text-[#169C8F]"
+          data-testid="photo-updated-toast"
+        >
+          <span className="flex items-center gap-2">
+            <Camera className="w-4 h-4 shrink-0" />
+            <span>{photoUpdatedToast}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setPhotoUpdatedToast(null)}
+            className="text-xs font-extrabold text-[#526277] hover:text-[#1E293B] cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Children Avatar Grid */}
       {!showAddForm ? (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
             {childrenList.map((child) => {
               const isSelected = child.id === activeChildId;
+              const isEditing = editingChildId === child.id;
               const ageLabel = t(AGE_TIER_LABELS[child.ageTier].label, locale).split(' · ')[0];
+              const uploadInputId = `child-photo-upload-${child.id}`;
+
               return (
-                <button
+                <div
                   key={child.id}
-                  type="button"
-                  onClick={() => handleChooseChild(child)}
-                  className={`group relative rounded-[26px] p-4 text-center border-2 transition-all cursor-pointer flex flex-col items-center gap-2.5 hover:-translate-y-1 active:translate-y-0.5 ${
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    if (!isEditing) handleChooseChild(child);
+                  }}
+                  onKeyDown={(e) => {
+                    if (!isEditing && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      handleChooseChild(child);
+                    }
+                  }}
+                  className={`group relative rounded-[26px] p-4 text-center border-2 transition-all cursor-pointer flex flex-col items-center gap-2.5 hover:-translate-y-1 ${
                     isSelected
                       ? 'bg-[#EFF8FF] border-[#38BDF8] shadow-[0_6px_0_#BAE6FD]'
                       : 'bg-[#FFFDF7] border-[#EFE4CA] shadow-[0_6px_0_#EFE4CA] hover:bg-[#FFF7E6]'
                   }`}
                   data-testid={`profile-card-${child.id}`}
                 >
+                  {/* Top-left tiny edit button (rename / switch back to emoji) */}
+                  {onUpdateChild && !isEditing && (
+                    <button
+                      type="button"
+                      onClick={(e) => handleOpenEditChild(child, e)}
+                      className="absolute top-2.5 left-2.5 w-7 h-7 rounded-full bg-white/90 border border-[#E2D6B8] text-[#526277] hover:text-[#0284C7] hover:border-[#38BDF8] flex items-center justify-center shadow-xs cursor-pointer"
+                      title={isTW ? '編輯暱稱或頭像' : '编辑昵称或头像'}
+                      aria-label={isTW ? `編輯 ${child.name}` : `编辑 ${child.name}`}
+                      data-testid={`edit-child-btn-${child.id}`}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
                   {isSelected && (
                     <span className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-[#2EC4B6] text-white flex items-center justify-center shadow-xs">
                       <Check className="w-4 h-4 stroke-[3]" />
                     </span>
                   )}
 
-                  {/* Big Circular Photo or Emoji Avatar */}
-                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-4 border-white shadow-md bg-gradient-to-br from-[#FFF7E6] to-[#EFF8FF] flex items-center justify-center text-4xl sm:text-5xl">
-                    {child.photoDataUrl ? (
-                      <img
-                        src={child.photoDataUrl}
-                        alt={child.name}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <span>{child.avatarEmoji || '🦊'}</span>
+                  {/* Hidden file input for iPhone/iPad Photo Library & Camera */}
+                  {onUpdateChild && (
+                    <input
+                      id={uploadInputId}
+                      type="file"
+                      accept="image/*"
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => void handleExistingChildPhotoChange(child, e)}
+                      className="hidden"
+                      data-testid={`child-photo-input-${child.id}`}
+                    />
+                  )}
+
+                  {/* Big Circular Photo or Emoji Avatar + Camera Badge */}
+                  <div className="relative">
+                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-4 border-white shadow-md bg-gradient-to-br from-[#FFF7E6] to-[#EFF8FF] flex items-center justify-center text-4xl sm:text-5xl">
+                      {child.photoDataUrl ? (
+                        <img
+                          src={child.photoDataUrl}
+                          alt={child.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span>{child.avatarEmoji || '🦊'}</span>
+                      )}
+                    </div>
+                    {onUpdateChild && (
+                      <label
+                        htmlFor={uploadInputId}
+                        onClick={(e) => e.stopPropagation()}
+                        title={isTW ? '換大頭貼' : '换头像照'}
+                        className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full bg-[#38BDF8] hover:bg-[#0284C7] text-white border-2 border-white shadow-sm flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+                      >
+                        <Camera className="w-4 h-4" />
+                      </label>
                     )}
                   </div>
 
-                  {/* Real Child Name + Age Tier */}
-                  <div>
-                    <p className="text-lg sm:text-xl font-black text-[#1E293B] leading-tight">
-                      {child.name}
-                    </p>
-                    <p className="text-xs font-extrabold text-[#526277] mt-0.5">
-                      {ageLabel} · {child.city}
-                    </p>
-                  </div>
+                  {isEditing ? (
+                    <form
+                      onSubmit={(e) => handleSaveEditChild(child, e)}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-full space-y-2 pt-1"
+                    >
+                      <input
+                        type="text"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        maxLength={14}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-white border-2 border-[#38BDF8] text-sm font-bold text-[#1E293B] text-center focus:outline-none"
+                      />
+                      <div className="flex flex-wrap justify-center gap-1">
+                        {ANIMAL_AVATARS.map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => {
+                              setEditEmoji(em);
+                              onUpdateChild?.(child.id, {
+                                avatarEmoji: em,
+                                photoDataUrl: undefined,
+                              });
+                            }}
+                            className={`w-7 h-7 rounded-lg text-base flex items-center justify-center border cursor-pointer ${
+                              !child.photoDataUrl && editEmoji === em
+                                ? 'bg-[#FFF7E6] border-[#FFB703]'
+                                : 'bg-white border-[#EFE4CA]'
+                            }`}
+                          >
+                            {em}
+                          </button>
+                        ))}
+                      </div>
+                      {child.photoDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateChild?.(child.id, { photoDataUrl: undefined })
+                          }
+                          className="w-full py-1 rounded-xl bg-[#FFF7E6] border border-[#E8DFC8] text-[11px] font-extrabold text-[#526277] cursor-pointer"
+                        >
+                          {isTW ? '移除相片（改用動物頭像）' : '移除相片（改用动物头像）'}
+                        </button>
+                      )}
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingChildId(null);
+                          }}
+                          className="flex-1 py-1.5 rounded-xl bg-white border border-[#CBD5E1] text-xs font-extrabold text-[#526277] cursor-pointer"
+                        >
+                          {isTW ? '取消' : '取消'}
+                        </button>
+                        <button
+                          type="submit"
+                          className="flex-1 py-1.5 rounded-xl bg-[#2EC4B6] text-xs font-black text-white cursor-pointer"
+                        >
+                          {isTW ? '儲存' : '保存'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      {/* Real Child Name + Age Tier */}
+                      <div>
+                        <p className="text-lg sm:text-xl font-black text-[#1E293B] leading-tight">
+                          {child.name}
+                        </p>
+                        <p className="text-xs font-extrabold text-[#526277] mt-0.5">
+                          {ageLabel} · {child.city}
+                        </p>
+                      </div>
 
-                  {/* Stars + Unique Friend Code Pill */}
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF7E6] border border-[#FFB703]/50 text-xs font-black text-[#9A5B00]">
-                      <Star className="w-3 h-3 fill-[#FFB703] text-[#D98A00]" />
-                      {child.stars}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] font-black text-[#475569] tracking-wide">
-                      {child.friendCode}
-                    </span>
-                  </div>
-                </button>
+                      {/* Stars + Unique Friend Code Pill */}
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF7E6] border border-[#FFB703]/50 text-xs font-black text-[#9A5B00]">
+                          <Star className="w-3 h-3 fill-[#FFB703] text-[#D98A00]" />
+                          {child.stars}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] font-black text-[#475569] tracking-wide">
+                          {child.friendCode}
+                        </span>
+                      </div>
+
+                      {/* Clear, Touch-Friendly "📷 換相片" Button on EVERY child card */}
+                      {onUpdateChild && (
+                        <label
+                          htmlFor={uploadInputId}
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-0.5 inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1 rounded-full bg-white hover:bg-[#EFF8FF] border-2 border-[#38BDF8]/50 text-xs font-black text-[#0284C7] shadow-2xs cursor-pointer transition-colors"
+                          data-testid={`change-photo-btn-${child.id}`}
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>{isTW ? '📷 換相片' : '📷 换相片'}</span>
+                        </label>
+                      )}
+                    </>
+                  )}
+                </div>
               );
             })}
 

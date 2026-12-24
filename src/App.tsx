@@ -28,6 +28,7 @@ export function App() {
     setAutoEnterChildId,
     selectChild,
     addChildProfile,
+    updateChildProfile,
     communityTotalQuestions,
     questions,
     friends,
@@ -484,6 +485,7 @@ export function App() {
         onSelectChild={handleSelectChild}
         onSetAutoEnter={setAutoEnterChildId}
         onAddChild={addChildProfile}
+        onUpdateChild={updateChildProfile}
         onOpenPaywall={(feature) => {
           setIsProfilePickerOpen(false);
           setIsBlockingLaunchPicker(false);
