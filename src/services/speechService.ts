@@ -47,16 +47,41 @@ function pickWarmVoice(lang: 'zh-TW' | 'zh-CN' | 'en-US'): SpeechSynthesisVoice 
   return voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ?? null;
 }
 
-// Tiny 1-sample silent WAV used to synchronously unlock an HTMLAudioElement on user gesture
+// Tiny 1-sample silent WAV used to unlock HTMLAudioElement fallback on user gesture
 const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+function getAudioContextCtor(): typeof AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  return (
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext ||
+    null
+  );
+}
 
 class SpeechService {
   private sharedAudio: HTMLAudioElement | null = null;
   private audioCtx: AudioContext | null = null;
-  private isUnlocked = false;
+  private currentSourceNode: AudioBufferSourceNode | null = null;
+  private audioCtxPrimed = false;
+  private htmlAudioUnlocked = false;
   private speakingState = false;
   private speakRequestId = 0;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      const handleGestureUnlock = () => {
+        if (!this.audioCtx || this.audioCtx.state !== 'running' || !this.audioCtxPrimed) {
+          this.unlockAudio();
+        }
+      };
+      // Capture-phase global gesture listeners unlock Web Audio on the very first tap anywhere
+      window.addEventListener('pointerdown', handleGestureUnlock, { capture: true, passive: true });
+      window.addEventListener('touchstart', handleGestureUnlock, { capture: true, passive: true });
+      window.addEventListener('click', handleGestureUnlock, { capture: true, passive: true });
+    }
+  }
 
   private ensureSharedAudio(): HTMLAudioElement {
     if (!this.sharedAudio) {
@@ -66,49 +91,77 @@ class SpeechService {
     return this.sharedAudio;
   }
 
+  private ensureAudioContext(): AudioContext | null {
+    const AudioCtx = getAudioContextCtor();
+    if (!AudioCtx) return null;
+    if (!this.audioCtx) {
+      try {
+        this.audioCtx = new AudioCtx();
+      } catch {
+        return null;
+      }
+    }
+    return this.audioCtx;
+  }
+
   /**
-   * Call synchronously inside a user gesture (click / touch / mic-stop) so Safari & Chrome
-   * bless our reusable HTMLAudioElement and AudioContext for subsequent async MP3 playback.
+   * Call synchronously inside any user gesture (or triggered automatically on first tap)
+   * to unlock Web Audio API AudioContext + fallback HTMLAudioElement so subsequent async
+   * Gemini Emotional TTS WAV playback is NEVER blocked by Safari/iOS/Chrome autoplay policies.
    */
   unlockAudio(): void {
     if (typeof window === 'undefined') return;
 
+    // 1. Unlock Web Audio API AudioContext (primary playback engine)
     try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        if (!this.audioCtx) {
-          this.audioCtx = new AudioCtx();
+      const ctx = this.ensureAudioContext();
+      if (ctx) {
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {});
         }
-        if (this.audioCtx.state === 'suspended') {
-          void this.audioCtx.resume().catch(() => {});
+        if (!this.audioCtxPrimed) {
+          // Play a 1-sample silent buffer synchronously inside gesture for iOS Safari
+          const silentBuf = ctx.createBuffer(1, 1, 22050);
+          const src = ctx.createBufferSource();
+          src.buffer = silentBuf;
+          src.connect(ctx.destination);
+          src.start(0);
+          this.audioCtxPrimed = true;
         }
       }
     } catch {
       // Ignore AudioContext errors on restricted environments
     }
 
+    // 2. Also unlock HTMLAudioElement as secondary fallback
+    if (this.htmlAudioUnlocked && this.sharedAudio) return;
     try {
       const audio = this.ensureSharedAudio();
-      // Only prime with silent WAV if nothing real is currently playing.
-      // CRITICAL: MUST be unmuted (muted = false, volume = 1) so Safari/iOS/Chrome
-      // genuinely grant unmuted autoplay permission for subsequent async WAV playback!
       if (!this.speakingState) {
         audio.muted = false;
-        audio.volume = 1;
+        audio.volume = 0.001;
         audio.src = SILENT_WAV_DATA_URI;
         const p = audio.play();
         if (p && typeof p.then === 'function') {
           void p
             .then(() => {
-              this.isUnlocked = true;
+              if (!this.speakingState) {
+                audio.pause();
+                try {
+                  audio.currentTime = 0;
+                } catch {
+                  // Ignore
+                }
+              }
+              audio.volume = 1;
+              this.htmlAudioUnlocked = true;
             })
             .catch(() => {
-              // Ignore if called outside a real user gesture
+              audio.volume = 1;
             });
         } else {
-          this.isUnlocked = true;
+          audio.volume = 1;
+          this.htmlAudioUnlocked = true;
         }
       }
     } catch {
@@ -131,6 +184,76 @@ class SpeechService {
 
   isSpeaking(): boolean {
     return this.speakingState;
+  }
+
+  private stopCurrentSourceNode(): void {
+    if (this.currentSourceNode) {
+      try {
+        this.currentSourceNode.onended = null;
+        this.currentSourceNode.stop();
+      } catch {
+        // Already stopped
+      }
+      try {
+        this.currentSourceNode.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.currentSourceNode = null;
+    }
+  }
+
+  private async playViaAudioContext(
+    audioUrl: string,
+    volume: number,
+    requestId: number,
+    options: SpeechOptions,
+  ): Promise<boolean> {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return false;
+
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        return false;
+      }
+    }
+
+    if (ctx.state !== 'running') {
+      return false;
+    }
+
+    const res = await fetch(audioUrl);
+    const arrayBuf = await res.arrayBuffer();
+    if (this.speakRequestId !== requestId) return true;
+
+    const audioBuffer = await ctx.decodeAudioData(arrayBuf.slice(0));
+    if (this.speakRequestId !== requestId) return true;
+
+    this.stopCurrentSourceNode();
+
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = volume;
+
+    source.connect(gainNode);
+    gainNode.connect(ctx.destination);
+
+    source.onended = () => {
+      if (this.speakRequestId !== requestId) return;
+      if (this.currentSourceNode === source) {
+        this.currentSourceNode = null;
+      }
+      this.speakingState = false;
+      options.onEnd?.();
+    };
+
+    this.currentSourceNode = source;
+    source.start(0);
+    return true;
   }
 
   private fallbackBrowserSpeak(text: string, options: SpeechOptions, requestId: number): void {
@@ -193,16 +316,29 @@ class SpeechService {
     const locale: Locale = lang === 'zh-CN' ? 'zh-CN' : 'zh-TW';
     const voiceMode: 'zh' | 'en' | 'bedtime' =
       options.voiceMode ?? (lang === 'en-US' ? 'en' : 'zh');
+    const volume = options.volume ?? 1;
 
     this.speakingState = true;
     options.onStart?.();
 
     void fetchNeuralTtsUrl(cleaned, locale, voiceMode)
-      .then((audioUrl) => {
+      .then(async (audioUrl) => {
         if (this.speakRequestId !== requestId) return;
+
+        // Primary: Web Audio API AudioContext (never blocked after first tap anywhere in app!)
+        try {
+          const played = await this.playViaAudioContext(audioUrl, volume, requestId, options);
+          if (played) return;
+        } catch {
+          // Fall through to HTMLAudioElement fallback
+        }
+
+        if (this.speakRequestId !== requestId) return;
+
+        // Secondary fallback: HTMLAudioElement
         const audio = this.ensureSharedAudio();
         audio.muted = false;
-        audio.volume = options.volume ?? 1;
+        audio.volume = volume;
         audio.src = audioUrl;
         try {
           audio.currentTime = 0;
@@ -226,16 +362,14 @@ class SpeechService {
         return audio.play().catch((err: unknown) => {
           if (this.speakRequestId !== requestId) return;
           const errName = (err as { name?: string } | null)?.name ?? '';
-          console.warn('[KaiWhy TTS] audio.play() blocked or failed:', errName, err);
-          // NEVER fall back to robotic speechSynthesis when Cloud TTS succeeded
+          // NEVER fall back to robotic speechSynthesis when TTS succeeded but autoplay was blocked
           this.speakingState = false;
           options.onError?.(errName || 'play-blocked');
           options.onEnd?.();
         });
       })
-      .catch((err: unknown) => {
-        console.warn('[KaiWhy TTS] Cloud TTS failed, falling back to browser speech:', err);
-        // Only fall back to browser speechSynthesis when Cloud TTS actually network-fails
+      .catch(() => {
+        // Only fall back to browser speechSynthesis when cloud TTS actually network-fails
         if (this.speakRequestId !== requestId) return;
         this.fallbackBrowserSpeak(cleaned, options, requestId);
       });
@@ -253,6 +387,8 @@ class SpeechService {
   stop(): void {
     this.speakRequestId += 1;
     this.speakingState = false;
+
+    this.stopCurrentSourceNode();
 
     if (this.sharedAudio) {
       try {
@@ -275,7 +411,9 @@ class SpeechService {
   }
 
   pause(): void {
-    if (this.sharedAudio && !this.sharedAudio.paused) {
+    if (this.currentSourceNode && this.audioCtx && this.audioCtx.state === 'running') {
+      void this.audioCtx.suspend().catch(() => {});
+    } else if (this.sharedAudio && !this.sharedAudio.paused) {
       this.sharedAudio.pause();
     } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -287,7 +425,9 @@ class SpeechService {
   }
 
   resume(): void {
-    if (this.sharedAudio && this.sharedAudio.src && this.sharedAudio.paused) {
+    if (this.currentSourceNode && this.audioCtx && this.audioCtx.state === 'suspended') {
+      void this.audioCtx.resume().catch(() => {});
+    } else if (this.sharedAudio && this.sharedAudio.src && this.sharedAudio.paused) {
       void this.sharedAudio.play().catch(() => {});
     } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -301,7 +441,7 @@ class SpeechService {
   /**
    * Starts clean microphone audio recording (zero premature browser auto-cutoff).
    * Caller decides when recording stops (Hold-to-Talk release or Tap-to-Stop),
-   * then sends the returned Blob to local Whisper (/api/asr).
+   * then sends the returned Blob to Cloud Gemini Audio ASR.
    */
   async startAudioRecording(): Promise<AudioRecorderHandle> {
     this.stop();
