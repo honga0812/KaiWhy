@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   Clock,
   Dices,
   EyeOff,
@@ -9,6 +10,7 @@ import {
   Pause,
   Play,
   Radio,
+  RotateCcw,
   SkipBack,
   SkipForward,
   Sparkles,
@@ -17,7 +19,7 @@ import {
 } from 'lucide-react';
 import { getCopy, THEME_MAP, t } from '../data/i18n';
 import {
-  fetchNeuralTtsUrl,
+  fetchGeminiBedtimeTtsUrl,
   generateBedtimeRadioShow,
   type BedtimeRadioEpisode,
 } from '../services/aiBackendClient';
@@ -33,6 +35,16 @@ export interface BedtimeRadioModalProps {
   onOpenParentGate?: () => void;
   onRefreshEpisode?: () => void;
 }
+
+type StudioState =
+  | 'idle'
+  | 'scripting'
+  | 'recording'
+  | 'ready_tap'
+  | 'playing'
+  | 'paused'
+  | 'finished'
+  | 'error';
 
 const TIMER_OPTIONS = [5, 10, 15] as const;
 
@@ -72,11 +84,10 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   );
 
   const [episode, setEpisode] = useState<BedtimeRadioEpisode | null>(null);
+  const [audioUrls, setAudioUrls] = useState<(string | null)[]>([]);
+  const [recordedCount, setRecordedCount] = useState(0);
+  const [studioState, setStudioState] = useState<StudioState>('idle');
   const [currentSegIndex, setCurrentSegIndex] = useState(0);
-  const [isPreparing, setIsPreparing] = useState(false);
-  const [preparingPhase, setPreparingPhase] = useState<'script' | 'audio'>('script');
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [episodeFinished, setEpisodeFinished] = useState(false);
   const [timerMinutes, setTimerMinutes] = useState<number>(10);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(10 * 60);
   const [eyeCareMode, setEyeCareMode] = useState(false);
@@ -86,6 +97,9 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   const playbackSessionRef = useRef(0);
   const nextSegTimeoutRef = useRef<number | null>(null);
 
+  const isLoading = studioState === 'scripting' || studioState === 'recording';
+  const isPlaying = studioState === 'playing';
+
   const clearPendingAdvance = useCallback(() => {
     if (nextSegTimeoutRef.current !== null) {
       window.clearTimeout(nextSegTimeoutRef.current);
@@ -93,31 +107,33 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
     }
   }, []);
 
-  const stopPlayback = useCallback(() => {
-    playbackSessionRef.current += 1;
-    clearPendingAdvance();
-    isPlayingRef.current = false;
-    setIsPlaying(false);
-    setIsPreparing(false);
-    speechService.stop();
-  }, [clearPendingAdvance]);
+  const stopPlayback = useCallback(
+    (nextState: StudioState = 'idle') => {
+      playbackSessionRef.current += 1;
+      clearPendingAdvance();
+      isPlayingRef.current = false;
+      speechService.stop();
+      setStudioState(nextState);
+    },
+    [clearPendingAdvance],
+  );
 
-  // Reset cached episode when the 3-card playlist changes (e.g., user refreshed episode)
+  // Reset cached episode & audio when the 3-card playlist changes
   useEffect(() => {
-    stopPlayback();
+    stopPlayback('idle');
     setEpisode(null);
+    setAudioUrls([]);
+    setRecordedCount(0);
     setCurrentSegIndex(0);
-    setEpisodeFinished(false);
     setTimerFinished(false);
   }, [playlistKey, stopPlayback]);
 
   // Cleanup ONLY when modal closes (do NOT depend on timerMinutes so changing timer never stops audio!)
   useEffect(() => {
     if (!isOpen) {
-      stopPlayback();
+      stopPlayback('idle');
       setEyeCareMode(false);
       setTimerFinished(false);
-      setEpisodeFinished(false);
       setCurrentSegIndex(0);
     }
   }, [isOpen, stopPlayback]);
@@ -137,7 +153,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
     const interval = window.setInterval(() => {
       setRemainingSeconds((prev) => {
         if (prev <= 1) {
-          stopPlayback();
+          stopPlayback('finished');
           setTimerFinished(true);
           return 0;
         }
@@ -149,65 +165,86 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   }, [isOpen, isPlaying, stopPlayback]);
 
   const playSegmentAt = useCallback(
-    (ep: BedtimeRadioEpisode, segIndex: number, sessionId: number) => {
-      const seg = ep.segments[segIndex];
-      if (!seg || playbackSessionRef.current !== sessionId) {
+    async (
+      ep: BedtimeRadioEpisode,
+      urls: (string | null)[],
+      segIndex: number,
+      sessionId: number,
+    ) => {
+      if (playbackSessionRef.current !== sessionId) return;
+
+      // Find segIndex or next available recorded segment
+      let targetIdx = segIndex;
+      while (targetIdx < ep.segments.length && !urls[targetIdx]) {
+        targetIdx += 1;
+      }
+
+      if (targetIdx >= ep.segments.length) {
+        isPlayingRef.current = false;
+        setStudioState('finished');
+        return;
+      }
+
+      const audioUrl = urls[targetIdx];
+      if (!audioUrl) {
+        isPlayingRef.current = false;
+        setStudioState('error');
         return;
       }
 
       clearPendingAdvance();
-      setCurrentSegIndex(segIndex);
-      setEpisodeFinished(false);
+      setCurrentSegIndex(targetIdx);
       setTimerFinished(false);
       isPlayingRef.current = true;
-      setIsPreparing(true);
-      setPreparingPhase('audio');
 
-      // Immediately pre-warm the NEXT segment's neural TTS in the background for gap-free transitions!
-      const nextSeg = ep.segments[segIndex + 1];
-      if (nextSeg) {
-        void fetchNeuralTtsUrl(nextSeg.script, locale, 'bedtime').catch(() => {});
-      }
-
-      speechService.speakBedtime(seg.script, {
-        lang: locale,
-        rate: 0.78,
-        pitch: 0.94,
+      const started = await speechService.playPreparedAudioUrl(audioUrl, {
+        volume: 1,
         onStart: () => {
           if (playbackSessionRef.current !== sessionId) return;
-          setIsPreparing(false);
-          setIsPlaying(true);
+          setStudioState('playing');
         },
         onEnd: () => {
           if (playbackSessionRef.current !== sessionId || !isPlayingRef.current) {
             return;
           }
-          if (segIndex + 1 < ep.segments.length) {
+          // Advance seamlessly to the next recorded chapter
+          let nextIdx = targetIdx + 1;
+          while (nextIdx < ep.segments.length && !urls[nextIdx]) {
+            nextIdx += 1;
+          }
+          if (nextIdx < ep.segments.length) {
             nextSegTimeoutRef.current = window.setTimeout(() => {
               if (playbackSessionRef.current !== sessionId || !isPlayingRef.current) {
                 return;
               }
-              playSegmentAt(ep, segIndex + 1, sessionId);
+              void playSegmentAt(ep, urls, nextIdx, sessionId);
             }, 650);
           } else {
             isPlayingRef.current = false;
-            setIsPlaying(false);
-            setIsPreparing(false);
-            setEpisodeFinished(true);
+            setStudioState('finished');
           }
         },
         onError: () => {
           if (playbackSessionRef.current !== sessionId) return;
           isPlayingRef.current = false;
-          setIsPlaying(false);
-          setIsPreparing(false);
+          setStudioState('ready_tap');
         },
       });
+
+      if (playbackSessionRef.current !== sessionId) return;
+
+      if (!started) {
+        // Browser blocked autoplay after a long async load (e.g. iOS Safari) -> show 1-tap start button!
+        isPlayingRef.current = false;
+        setStudioState('ready_tap');
+      } else {
+        setStudioState('playing');
+      }
     },
-    [locale, clearPendingAdvance],
+    [clearPendingAdvance],
   );
 
-  const startEpisodePlayback = useCallback(
+  const prepareAndPlayEpisode = useCallback(
     async (targetSegIndex: number) => {
       if (episodeCards.length === 0) return;
 
@@ -217,47 +254,85 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
       clearPendingAdvance();
       const sessionId = ++playbackSessionRef.current;
       setTimerFinished(false);
-      setEpisodeFinished(false);
 
       if (remainingSeconds <= 0) {
         setRemainingSeconds(timerMinutes * 60);
       }
 
-      if (episode) {
+      // If already recorded for this playlist, play immediately with ZERO wait!
+      const hasRecordedAudio =
+        episode !== null && audioUrls.some((u) => typeof u === 'string' && u.length > 0);
+      if (hasRecordedAudio && episode) {
         const clamped = Math.max(
           0,
           Math.min(targetSegIndex, episode.segments.length - 1),
         );
-        playSegmentAt(episode, clamped, sessionId);
+        await playSegmentAt(episode, audioUrls, clamped, sessionId);
         return;
       }
 
-      setIsPreparing(true);
-      setPreparingPhase('script');
+      // Phase 1: Write the 5-segment cohesive bedtime radio script
+      setStudioState('scripting');
+      setRecordedCount(0);
+      setAudioUrls([]);
       isPlayingRef.current = true;
 
+      let built: BedtimeRadioEpisode;
       try {
-        const built = await generateBedtimeRadioShow({
+        built = await generateBedtimeRadioShow({
           cards: episodeCards,
           childName,
           ageTier,
           locale,
         });
-
-        if (playbackSessionRef.current !== sessionId) return;
-
-        setEpisode(built);
-        const clamped = Math.max(
-          0,
-          Math.min(targetSegIndex, built.segments.length - 1),
-        );
-        playSegmentAt(built, clamped, sessionId);
       } catch {
         if (playbackSessionRef.current !== sessionId) return;
         isPlayingRef.current = false;
-        setIsPreparing(false);
-        setIsPlaying(false);
+        setStudioState('error');
+        return;
       }
+
+      if (playbackSessionRef.current !== sessionId) return;
+
+      setEpisode(built);
+      setStudioState('recording');
+
+      // Phase 2: Record all 5 segments with Gemini 2.5 Flash Emotional TTS (or Azure Neural TTS if deployed)
+      // Wait until all 5 segments settle so the full show plays 100% gap-free with ZERO robotic voice!
+      const urls: (string | null)[] = new Array(built.segments.length).fill(null);
+      let completed = 0;
+
+      await Promise.allSettled(
+        built.segments.map(async (seg, idx) => {
+          try {
+            const url = await fetchGeminiBedtimeTtsUrl(seg.script, locale);
+            if (playbackSessionRef.current === sessionId && url) {
+              urls[idx] = url;
+            }
+          } catch {
+            // Keep null; we'll skip failed segment if others succeeded
+          } finally {
+            if (playbackSessionRef.current === sessionId) {
+              completed += 1;
+              setRecordedCount(completed);
+            }
+          }
+        }),
+      );
+
+      if (playbackSessionRef.current !== sessionId) return;
+
+      setAudioUrls(urls);
+
+      const firstValidIdx = urls.findIndex((u) => Boolean(u));
+      if (firstValidIdx === -1) {
+        isPlayingRef.current = false;
+        setStudioState('error');
+        return;
+      }
+
+      const desiredIdx = urls[targetSegIndex] ? targetSegIndex : firstValidIdx;
+      await playSegmentAt(built, urls, desiredIdx, sessionId);
     },
     [
       episodeCards,
@@ -265,6 +340,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
       remainingSeconds,
       timerMinutes,
       episode,
+      audioUrls,
       playSegmentAt,
       childName,
       ageTier,
@@ -299,7 +375,23 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   ];
 
   const chapters = episode?.segments ?? previewChapters;
+  const totalChapters = Math.max(1, chapters.length);
   const activeSegment = chapters[currentSegIndex] ?? chapters[0] ?? null;
+
+  const progressPercent =
+    studioState === 'scripting'
+      ? 15
+      : studioState === 'recording'
+        ? Math.min(100, 25 + Math.round((recordedCount / totalChapters) * 75))
+        : studioState === 'ready_tap' ||
+            studioState === 'playing' ||
+            studioState === 'paused' ||
+            studioState === 'finished'
+          ? 100
+          : 0;
+
+  const hasRecordedShow =
+    episode !== null && audioUrls.some((u) => typeof u === 'string' && u.length > 0);
 
   const activeCard = (() => {
     if (!episodeCards.length) return null;
@@ -323,29 +415,44 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
     : '';
 
   const handleTogglePlay = () => {
-    if (isPlaying || isPreparing) {
-      stopPlayback();
-    } else {
-      const startIdx = episodeFinished ? 0 : currentSegIndex;
-      void startEpisodePlayback(startIdx);
+    if (isLoading) {
+      stopPlayback('idle');
+      return;
     }
+    if (isPlaying) {
+      stopPlayback('paused');
+      return;
+    }
+    const startIdx = studioState === 'finished' ? 0 : currentSegIndex;
+    void prepareAndPlayEpisode(startIdx);
+  };
+
+  const handleTapToListen = () => {
+    speechService.unlockAudio();
+    if (!episode || !hasRecordedShow) {
+      void prepareAndPlayEpisode(0);
+      return;
+    }
+    const sessionId = ++playbackSessionRef.current;
+    void playSegmentAt(episode, audioUrls, currentSegIndex, sessionId);
   };
 
   const handleSelectChapter = (idx: number) => {
-    void startEpisodePlayback(idx);
+    if (isLoading) return;
+    void prepareAndPlayEpisode(idx);
   };
 
   const handlePrev = () => {
-    if (chapters.length === 0) return;
+    if (chapters.length === 0 || isLoading) return;
     const prevIdx =
       currentSegIndex > 0 ? currentSegIndex - 1 : chapters.length - 1;
-    void startEpisodePlayback(prevIdx);
+    void prepareAndPlayEpisode(prevIdx);
   };
 
   const handleNext = () => {
-    if (chapters.length === 0) return;
+    if (chapters.length === 0 || isLoading) return;
     const nextIdx = (currentSegIndex + 1) % chapters.length;
-    void startEpisodePlayback(nextIdx);
+    void prepareAndPlayEpisode(nextIdx);
   };
 
   const handleTimerSelect = (mins: number) => {
@@ -355,27 +462,28 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   };
 
   const handleRefresh = () => {
-    stopPlayback();
+    stopPlayback('idle');
     setEpisode(null);
+    setAudioUrls([]);
+    setRecordedCount(0);
     setCurrentSegIndex(0);
-    setEpisodeFinished(false);
     setTimerFinished(false);
     onRefreshEpisode?.();
   };
 
   const handleClose = () => {
-    stopPlayback();
+    stopPlayback('idle');
     onClose();
   };
 
-  const preparingText =
-    preparingPhase === 'script'
+  const statusHeadline =
+    studioState === 'scripting'
       ? isTw
-        ? '🎙️ 晚安主播正在寫今晚的專屬廣播稿...'
-        : '🎙️ 晚安主播正在写今晚的专属广播稿...'
+        ? `✍️ 晚安主播正在為 ${childName} 編寫今晚 5 段專屬廣播稿...`
+        : `✍️ 晚安主播正在为 ${childName} 编写今晚 5 段专属广播稿...`
       : isTw
-        ? '🎵 正在準備開播語音...'
-        : '🎵 正在准备开播语音...';
+        ? `🎙️ Gemini 2.5 Flash 擬真情感語音錄製中...（已完成 ${recordedCount} / ${totalChapters} 段）`
+        : `🎙️ Gemini 2.5 Flash 拟真情感语音录制中...（已完成 ${recordedCount} / ${totalChapters} 段）`;
 
   return (
     <div
@@ -405,13 +513,17 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
             </p>
           )}
           <p className="mt-3 text-sm font-semibold text-[#9B96D1]">
-            {isPreparing
-              ? preparingText
+            {isLoading
+              ? statusHeadline
               : isPlaying
                 ? `${copy.radioNowPlaying} · ${formatSeconds(remainingSeconds)}`
-                : isTw
-                  ? '已暫停播放'
-                  : '已暂停播放'}
+                : studioState === 'ready_tap'
+                  ? isTw
+                    ? '節目已錄製完成 · 輕點喚醒即可收聽'
+                    : '节目已录制完成 · 轻点唤醒即可收听'
+                  : isTw
+                    ? '已暫停播放'
+                    : '已暂停播放'}
           </p>
           <p className="mt-10 rounded-full border border-[#3B3675] bg-[#19163B] px-5 py-2.5 text-sm font-bold text-[#B6B1E6]">
             {copy.radioEyeCareHint}
@@ -460,7 +572,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
                   {copy.radioTitle}
                 </h2>
                 <span className="rounded-full bg-[#FDE68A]/20 px-2.5 py-0.5 text-xs font-extrabold text-[#FDE68A]">
-                  {isTw ? 'AI 晚安主播' : 'AI 晚安主播'}
+                  {isTw ? '擬真情感語音電台' : '拟真情感语音电台'}
                 </span>
                 {!isPro && (
                   <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-bold text-[#D6D3FF]">
@@ -484,31 +596,35 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
           </button>
         </div>
 
-        {/* Now Playing Radio Show Stage */}
+        {/* Main Radio Stage */}
         <div className="relative px-5 py-3 sm:px-6">
           {episodeCards.length > 0 ? (
             <div className="rounded-[26px] border border-white/15 bg-white/10 p-4 backdrop-blur-sm sm:p-5">
-              {/* Episode Title + Refresh Button */}
+              {/* Episode Header + Refresh Button */}
               <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FDE68A]/20 px-3 py-1 text-xs font-extrabold text-[#FDE68A]">
                     <Sparkles className="h-3.5 w-3.5" />
                     <span>
-                      {timerFinished || episodeFinished
+                      {timerFinished || studioState === 'finished'
                         ? isTw
                           ? '晚安，做個甜甜的好夢 🌙'
                           : '晚安，做个甜甜的好梦 🌙'
-                        : isPreparing
+                        : isLoading
                           ? isTw
-                            ? '準備開播中'
-                            : '准备开播中'
-                          : isPlaying
-                            ? copy.radioNowPlaying
-                            : episode?.themeLabel
-                              ? episode.themeLabel
-                              : isTw
-                                ? `${childName}的專屬晚安節目`
-                                : `${childName}的专属晚安节目`}
+                            ? '星空錄音室錄製中'
+                            : '星空录音室录制中'
+                          : studioState === 'ready_tap'
+                            ? isTw
+                              ? '錄製完成 · 準備開播'
+                              : '录制完成 · 准备开播'
+                            : isPlaying
+                              ? copy.radioNowPlaying
+                              : episode?.themeLabel
+                                ? episode.themeLabel
+                                : isTw
+                                  ? `${childName}的專屬晚安節目`
+                                  : `${childName}的专属晚安节目`}
                     </span>
                   </span>
                   {episode && (
@@ -533,110 +649,214 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
                 )}
               </div>
 
-              <div className="flex flex-col items-center gap-4 sm:flex-row">
-                <div className="relative h-36 w-full shrink-0 overflow-hidden rounded-[20px] border-2 border-[#FDE68A]/40 sm:h-32 sm:w-44">
-                  {artUrl && (
-                    <img
-                      src={artUrl}
-                      alt={activeSegment?.label ?? copy.radioTitle}
-                      className="h-full w-full object-cover opacity-90"
-                    />
-                  )}
-                  {(isPlaying || isPreparing) && (
-                    <span className="absolute bottom-2 left-2 inline-flex items-center gap-1.5 rounded-full bg-[#1E1B4B]/85 px-2.5 py-1 text-xs font-bold text-[#FDE68A]">
-                      {isPreparing ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Volume2 className="h-3.5 w-3.5 animate-pulse" />
-                      )}
-                      <span>{isPreparing ? 'AI' : '0.78×'}</span>
-                    </span>
-                  )}
-                </div>
+              {/* Recording Studio Loading Card (Shown while scripting or recording all 5 segments) */}
+              {isLoading ? (
+                <div
+                  data-testid="bedtime-recording-studio"
+                  className="rounded-[22px] border border-[#FDE68A]/35 bg-[#191642]/75 p-5 text-center"
+                >
+                  <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-[#FDE68A]/20 text-[#FDE68A] ring-4 ring-[#FDE68A]/15">
+                    <Loader2 className="h-8 w-8 animate-spin" />
+                  </div>
 
-                <div className="flex-1 text-center sm:text-left">
-                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#FDE68A]/90">
-                    {episode
-                      ? isTw
-                        ? `今晚特輯：${episode.episodeTitle}`
-                        : `今晚特辑：${episode.episodeTitle}`
-                      : isTw
-                        ? '點擊播放，AI 晚安主播為你串聯 3 個小秘密'
-                        : '点击播放，AI 晚安主播为你串联 3 个小秘密'}
+                  <p
+                    data-testid="bedtime-recording-status"
+                    className="text-base font-black text-white sm:text-lg"
+                  >
+                    {statusHeadline}
                   </p>
-                  <h3 className="mt-1.5 text-xl font-black leading-snug text-white sm:text-2xl">
-                    {activeSegment?.label ?? copy.radioTitle}
-                  </h3>
 
-                  {/* Live Subtitle OR Warm Preparing Indicator (ZERO silence confusion!) */}
-                  {isPreparing ? (
-                    <div
-                      data-testid="bedtime-preparing-banner"
-                      className="mt-2.5 inline-flex items-center gap-2 rounded-2xl border border-[#FDE68A]/35 bg-[#1E1B4B]/60 px-3.5 py-2 text-xs font-extrabold text-[#FDE68A] sm:text-sm"
-                    >
-                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-                      <span>{preparingText}</span>
+                  {/* Real 0% -> 100% Progress Bar */}
+                  <div className="mx-auto mt-4 max-w-md">
+                    <div className="mb-1.5 flex items-center justify-between text-xs font-extrabold text-[#FDE68A]">
+                      <span>
+                        {studioState === 'scripting'
+                          ? isTw
+                            ? '步驟 1 / 2 · 撰寫溫柔廣播腳本'
+                            : '步骤 1 / 2 · 撰写温柔广播脚本'
+                          : isTw
+                            ? `步驟 2 / 2 · 已錄製 ${recordedCount} / ${totalChapters} 段`
+                            : `步骤 2 / 2 · 已录制 ${recordedCount} / ${totalChapters} 段`}
+                      </span>
+                      <span data-testid="bedtime-recording-percent">
+                        {progressPercent}%
+                      </span>
                     </div>
-                  ) : episode && activeSegment?.script ? (
-                    <p
-                      data-testid="bedtime-live-subtitle"
-                      className="mt-2.5 rounded-2xl border border-white/10 bg-[#1E1B4B]/45 px-3.5 py-2 text-xs font-semibold leading-relaxed text-[#E9E7FF] sm:text-sm"
-                    >
-                      <Mic className="mr-1.5 inline-block h-3.5 w-3.5 text-[#FDE68A]" />
-                      {activeSegment.script}
-                    </p>
-                  ) : (
-                    <p className="mt-1.5 text-sm font-medium text-[#C7C3F0]">
-                      {activeCard?.questionEn}
-                    </p>
-                  )}
+                    <div className="h-3.5 w-full overflow-hidden rounded-full bg-white/15 p-0.5">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#38BDF8] via-[#A78BFA] to-[#FDE68A] transition-all duration-500"
+                        style={{ width: `${progressPercent}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <p className="mx-auto mt-3.5 max-w-md text-xs font-medium leading-relaxed text-[#D6D3FF] sm:text-sm">
+                    {isTw
+                      ? '為了帶來最自然溫柔的真人級說故事聲音，首次錄製需要約 30–60 秒，錄好後就會流暢開播喔 🌙'
+                      : '为了带来最自然温柔的真人级讲故事声音，首次录制需要约 30–60 秒，录好后就会流畅开播哦 🌙'}
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => stopPlayback('idle')}
+                    className="mt-4 inline-flex min-h-[40px] items-center justify-center rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-bold text-[#E0DEFA] transition hover:bg-white/20 cursor-pointer"
+                  >
+                    {isTw ? '先取消錄製' : '先取消录制'}
+                  </button>
                 </div>
-              </div>
+              ) : (
+                <>
+                  {/* Artwork + Episode Info */}
+                  <div className="flex flex-col items-center gap-4 sm:flex-row">
+                    <div className="relative h-36 w-full shrink-0 overflow-hidden rounded-[20px] border-2 border-[#FDE68A]/40 sm:h-32 sm:w-44">
+                      {artUrl && (
+                        <img
+                          src={artUrl}
+                          alt={activeSegment?.label ?? copy.radioTitle}
+                          className="h-full w-full object-cover opacity-90"
+                        />
+                      )}
+                      {isPlaying && (
+                        <span className="absolute bottom-2 left-2 inline-flex items-center gap-1.5 rounded-full bg-[#1E1B4B]/85 px-2.5 py-1 text-xs font-bold text-[#FDE68A]">
+                          <Volume2 className="h-3.5 w-3.5 animate-pulse" />
+                          <span>HD AI</span>
+                        </span>
+                      )}
+                    </div>
 
-              {/* Playback Controls */}
-              <div className="mt-5 flex items-center justify-center gap-5">
-                <button
-                  type="button"
-                  onClick={handlePrev}
-                  aria-label={isTw ? '上一段節目' : '上一段节目'}
-                  className="btn-squishy flex h-14 w-14 items-center justify-center rounded-full bg-white/15 text-white shadow-[0_5px_0_rgba(15,12,41,0.5)] hover:bg-white/25 cursor-pointer"
-                >
-                  <SkipBack className="h-6 w-6" />
-                </button>
+                    <div className="flex-1 text-center sm:text-left">
+                      <p className="text-xs font-extrabold uppercase tracking-wider text-[#FDE68A]/90">
+                        {episode
+                          ? isTw
+                            ? `今晚特輯：${episode.episodeTitle}`
+                            : `今晚特辑：${episode.episodeTitle}`
+                          : isTw
+                            ? '真人級溫柔情感主播 · 5 段無縫串聯播講'
+                            : '真人级温柔情感主播 · 5 段无缝串联播讲'}
+                      </p>
+                      <h3 className="mt-1.5 text-xl font-black leading-snug text-white sm:text-2xl">
+                        {activeSegment?.label ?? copy.radioTitle}
+                      </h3>
 
-                <button
-                  type="button"
-                  onClick={handleTogglePlay}
-                  data-testid="bedtime-play-toggle-btn"
-                  aria-label={
-                    isPlaying || isPreparing
-                      ? isTw
-                        ? '暫停晚安電台'
-                        : '暂停晚安电台'
-                      : isTw
-                        ? '播放晚安電台'
-                        : '播放晚安电台'
-                  }
-                  className="btn-squishy btn-squishy-amber flex h-[74px] w-[74px] items-center justify-center rounded-full text-[#1E293B] cursor-pointer"
-                >
-                  {isPreparing ? (
-                    <Loader2 className="h-9 w-9 animate-spin" />
-                  ) : isPlaying ? (
-                    <Pause className="h-9 w-9 fill-current" />
-                  ) : (
-                    <Play className="ml-1 h-9 w-9 fill-current" />
+                      {episode && activeSegment?.script ? (
+                        <p
+                          data-testid="bedtime-live-subtitle"
+                          className="mt-2.5 rounded-2xl border border-white/10 bg-[#1E1B4B]/45 px-3.5 py-2 text-xs font-semibold leading-relaxed text-[#E9E7FF] sm:text-sm"
+                        >
+                          <Mic className="mr-1.5 inline-block h-3.5 w-3.5 text-[#FDE68A]" />
+                          {activeSegment.script}
+                        </p>
+                      ) : (
+                        <p className="mt-1.5 text-sm font-medium text-[#C7C3F0]">
+                          {activeCard?.questionEn}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Autoplay-Blocked 1-Tap Listen Banner */}
+                  {studioState === 'ready_tap' && (
+                    <div className="mt-4">
+                      <button
+                        type="button"
+                        onClick={handleTapToListen}
+                        data-testid="bedtime-tap-to-listen-btn"
+                        className="btn-squishy btn-squishy-amber w-full min-h-[60px] text-base sm:text-lg animate-pulse cursor-pointer"
+                      >
+                        <Play className="h-5 w-5 fill-current" />
+                        <span>
+                          {isTw
+                            ? '🌙 今晚節目錄製完成！點一下開始收聽'
+                            : '🌙 今晚节目录制完成！点一下开始收听'}
+                        </span>
+                      </button>
+                    </div>
                   )}
-                </button>
 
-                <button
-                  type="button"
-                  onClick={handleNext}
-                  aria-label={isTw ? '下一段節目' : '下一段节目'}
-                  className="btn-squishy flex h-14 w-14 items-center justify-center rounded-full bg-white/15 text-white shadow-[0_5px_0_rgba(15,12,41,0.5)] hover:bg-white/25 cursor-pointer"
-                >
-                  <SkipForward className="h-6 w-6" />
-                </button>
-              </div>
+                  {/* Network Error Gentle Retry */}
+                  {studioState === 'error' && (
+                    <div className="mt-4 rounded-2xl border border-[#FDE68A]/40 bg-[#1E1B4B]/65 p-4 text-center">
+                      <p className="text-sm font-bold text-[#FDE68A]">
+                        {isTw
+                          ? '🌙 星空錄音室剛剛有點小塞車，沒關係，再點一下重新錄製吧！'
+                          : '🌙 星空录音室刚刚有点小塞车，没关系，再点一下重新录制吧！'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void prepareAndPlayEpisode(0)}
+                        className="btn-squishy btn-squishy-amber mt-3 min-h-[48px] px-5 text-sm cursor-pointer"
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        <span>{isTw ? '重新錄製今晚節目' : '重新录制今晚节目'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Primary Action: Record & Play CTA when idle, or Full Transport Controls once recorded */}
+                  {!hasRecordedShow && studioState !== 'error' ? (
+                    <div className="mt-5">
+                      <button
+                        type="button"
+                        onClick={handleTogglePlay}
+                        data-testid="bedtime-play-toggle-btn"
+                        className="btn-squishy btn-squishy-amber w-full min-h-[62px] text-base sm:text-lg cursor-pointer"
+                      >
+                        <Mic className="h-5 w-5" />
+                        <span>
+                          {isTw
+                            ? '🎙️ 錄製並播放今晚專屬電台'
+                            : '🎙️ 录制并播放今晚专属电台'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : (
+                    studioState !== 'ready_tap' &&
+                    studioState !== 'error' && (
+                      <div className="mt-5 flex items-center justify-center gap-5">
+                        <button
+                          type="button"
+                          onClick={handlePrev}
+                          aria-label={isTw ? '上一段節目' : '上一段节目'}
+                          className="btn-squishy flex h-14 w-14 items-center justify-center rounded-full bg-white/15 text-white shadow-[0_5px_0_rgba(15,12,41,0.5)] hover:bg-white/25 cursor-pointer"
+                        >
+                          <SkipBack className="h-6 w-6" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleTogglePlay}
+                          data-testid="bedtime-play-toggle-btn"
+                          aria-label={
+                            isPlaying
+                              ? isTw
+                                ? '暫停晚安電台'
+                                : '暂停晚安电台'
+                              : isTw
+                                ? '播放晚安電台'
+                                : '播放晚安电台'
+                          }
+                          className="btn-squishy btn-squishy-amber flex h-[74px] w-[74px] items-center justify-center rounded-full text-[#1E293B] cursor-pointer"
+                        >
+                          {isPlaying ? (
+                            <Pause className="h-9 w-9 fill-current" />
+                          ) : (
+                            <Play className="ml-1 h-9 w-9 fill-current" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleNext}
+                          aria-label={isTw ? '下一段節目' : '下一段节目'}
+                          className="btn-squishy flex h-14 w-14 items-center justify-center rounded-full bg-white/15 text-white shadow-[0_5px_0_rgba(15,12,41,0.5)] hover:bg-white/25 cursor-pointer"
+                        >
+                          <SkipForward className="h-6 w-6" />
+                        </button>
+                      </div>
+                    )
+                  )}
+                </>
+              )}
             </div>
           ) : (
             <div className="rounded-3xl bg-white/10 p-6 text-center text-[#D6D3FF]">
@@ -707,13 +927,14 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
                   : `今晚广播节目单（${chapters.length} 段连播）`}
               </h4>
               <span className="text-[11px] font-bold text-[#A5B4FC]">
-                {isTw ? '自動無縫串聯播講' : '自动无缝串联播讲'}
+                {isTw ? '真人級情感語音 · 零機械音' : '真人级情感语音 · 零机械音'}
               </span>
             </div>
 
             <div className="space-y-2">
               {chapters.map((seg, idx) => {
                 const isCurrent = idx === currentSegIndex;
+                const isSegReady = Boolean(audioUrls[idx]);
                 const linkedCard = seg.cardId
                   ? episodeCards.find((c) => c.id === seg.cardId)
                   : undefined;
@@ -744,10 +965,11 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
                   <button
                     key={seg.id}
                     type="button"
+                    disabled={isLoading}
                     onClick={() => handleSelectChapter(idx)}
                     data-testid={`bedtime-chapter-${idx}`}
-                    className={`flex min-h-[54px] w-full items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-left transition cursor-pointer ${
-                      isCurrent
+                    className={`flex min-h-[54px] w-full items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-left transition cursor-pointer disabled:opacity-70 disabled:cursor-wait ${
+                      isCurrent && hasRecordedShow
                         ? 'border border-[#FDE68A]/55 bg-[#FDE68A]/20 text-white'
                         : 'border border-white/10 bg-white/5 text-[#E0DEFA] hover:bg-white/10'
                     }`}
@@ -765,16 +987,21 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
                         </p>
                       </div>
                     </div>
-                    <span className="shrink-0 text-xs font-extrabold text-[#FDE68A]">
-                      {isCurrent && isPreparing
-                        ? isTw
-                          ? '準備中...'
-                          : '准备中...'
-                        : isCurrent && isPlaying
-                          ? isTw
-                            ? '播講中'
-                            : '播讲中'
-                          : `#${idx + 1}`}
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-extrabold text-[#FDE68A]">
+                      {isCurrent && isPlaying ? (
+                        isTw ? (
+                          '播講中'
+                        ) : (
+                          '播讲中'
+                        )
+                      ) : isSegReady ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[#34D399]" />
+                          <span>#{idx + 1}</span>
+                        </>
+                      ) : (
+                        `#${idx + 1}`
+                      )}
                     </span>
                   </button>
                 );

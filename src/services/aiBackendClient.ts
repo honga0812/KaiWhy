@@ -742,6 +742,12 @@ export async function generateBedtimeRadioShow(params: {
   }
 }
 
+let cloudAzureTtsUnavailable = false;
+
+export function isCloudAzureTtsAvailable(): boolean {
+  return !cloudAzureTtsUnavailable;
+}
+
 export function getCachedNeuralTtsUrl(
   text: string,
   locale: Locale,
@@ -751,27 +757,79 @@ export function getCachedNeuralTtsUrl(
   return ttsUrlCache.get(cacheKey) ?? null;
 }
 
-export async function fetchNeuralTtsUrl(
+/**
+ * Calls the unified Cloudflare Worker Azure Neural TTS endpoint (`POST ?action=tts`).
+ * Returns a cached audio/mpeg ObjectURL in ~0.3s when Azure is configured on the Worker,
+ * or `null` (and caches `cloudAzureTtsUnavailable = true` for the session) if not yet configured.
+ */
+export async function fetchCloudAzureTtsUrl(
   text: string,
   locale: Locale,
   voiceMode: 'zh' | 'en' | 'bedtime',
-  options: { timeoutMs?: number } = {},
-): Promise<string> {
+  timeoutMs = 3000,
+): Promise<string | null> {
   const cacheKey = `${voiceMode}|${locale}|${text}`;
   const cached = ttsUrlCache.get(cacheKey);
   if (cached) return cached;
+  if (cloudAzureTtsUnavailable) return null;
 
-  const timeoutMs = options.timeoutMs ?? 3500;
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${CLOUD_GATEWAY_URL}?action=tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, locale, voiceMode }),
+      signal: controller.signal,
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.ok && contentType.includes('audio/')) {
+      const blob = await res.blob();
+      if (blob.size > 100) {
+        const url = URL.createObjectURL(blob);
+        ttsUrlCache.set(cacheKey, url);
+        return url;
+      }
+    }
+    if (res.status === 400 || res.status === 404 || res.status === 503) {
+      cloudAzureTtsUnavailable = true;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
 
-  // 1. On localhost, prefer fast local /api/tts (Edge Neural TTS, ~300-600ms)
+/**
+ * Dedicated studio-quality emotional TTS for Bedtime Radio:
+ * 1) Instant cache hit
+ * 2) Fast Cloudflare Azure Neural TTS (~0.3s when Worker secret is configured)
+ * 3) Gemini 2.5 Flash Preview Emotional TTS (`Aoede`, 95s timeout, PCM16 24kHz -> WAV)
+ */
+export async function fetchGeminiBedtimeTtsUrl(
+  text: string,
+  locale: Locale,
+  timeoutMs = 95000,
+): Promise<string> {
+  const cacheKey = `bedtime|${locale}|${text}`;
+  const cached = ttsUrlCache.get(cacheKey);
+  if (cached) return cached;
+
+  // Try fast Cloudflare Azure Neural TTS first (~0.3s if deployed)
+  const azureUrl = await fetchCloudAzureTtsUrl(text, locale, 'bedtime', 3500);
+  if (azureUrl) return azureUrl;
+
+  // On localhost, try local /api/tts before waiting on Gemini preview TTS
   if (isLocalhostHost()) {
     const controller = new AbortController();
-    const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+    const timer = globalThis.setTimeout(() => controller.abort(), 4500);
     try {
       const res = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, locale, voiceMode }),
+        body: JSON.stringify({ text, locale, voiceMode: 'bedtime' }),
         signal: controller.signal,
       });
       if (res.ok) {
@@ -781,14 +839,14 @@ export async function fetchNeuralTtsUrl(
         return url;
       }
     } catch {
-      // Fall through to cloud TTS
+      // Fall through to Gemini Emotional TTS
     } finally {
       globalThis.clearTimeout(timer);
     }
   }
 
-  // 2. Cloud Gemini Emotional AI TTS with strict timeout (never hang 35-65s!)
-  const prompt = buildTtsPrompt(text, locale, voiceMode);
+  // Primary cloud emotional voice: Gemini 2.5 Flash Preview TTS (Aoede)
+  const prompt = buildTtsPrompt(text, locale, 'bedtime');
   const resp = await callCloudGateway(
     TTS_MODEL,
     {
@@ -816,5 +874,46 @@ export async function fetchNeuralTtsUrl(
       return url;
     }
   }
-  throw new Error('No audio inlineData returned by Gemini TTS');
+  throw new Error('No audio inlineData returned by Gemini Bedtime TTS');
+}
+
+export async function fetchNeuralTtsUrl(
+  text: string,
+  locale: Locale,
+  voiceMode: 'zh' | 'en' | 'bedtime',
+  options: { timeoutMs?: number } = {},
+): Promise<string> {
+  const cacheKey = `${voiceMode}|${locale}|${text}`;
+  const cached = ttsUrlCache.get(cacheKey);
+  if (cached) return cached;
+
+  const timeoutMs = options.timeoutMs ?? 3000;
+
+  // 1. Try Cloudflare Azure Neural TTS (~0.3s when deployed)
+  const azureUrl = await fetchCloudAzureTtsUrl(text, locale, voiceMode, timeoutMs);
+  if (azureUrl) return azureUrl;
+
+  // 2. On localhost, try fast local /api/tts (Edge Neural TTS, ~300-600ms)
+  if (isLocalhostHost()) {
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, locale, voiceMode }),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        ttsUrlCache.set(cacheKey, url);
+        return url;
+      }
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  }
+
+  throw new Error('Fast neural TTS unavailable');
 }

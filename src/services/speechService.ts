@@ -1,5 +1,10 @@
 import type { Locale } from '../types/kaiwhy';
-import { fetchNeuralTtsUrl, getCachedNeuralTtsUrl } from './aiBackendClient';
+import {
+  fetchCloudAzureTtsUrl,
+  fetchNeuralTtsUrl,
+  getCachedNeuralTtsUrl,
+  isCloudAzureTtsAvailable,
+} from './aiBackendClient';
 
 export interface SpeechOptions {
   lang?: 'zh-TW' | 'zh-CN' | 'en-US';
@@ -482,6 +487,34 @@ class SpeechService {
     }
   }
 
+  /**
+   * Plays an already-loaded WAV/MP3 ObjectURL immediately via AudioContext (or sharedAudio).
+   * Returns `true` if playback started, or `false` if browser blocked autoplay so the UI
+   * can show a clean 1-tap "Start Listening" button instead of falling back to robotic voice.
+   */
+  async playPreparedAudioUrl(
+    audioUrl: string,
+    options: {
+      volume?: number;
+      onStart?: () => void;
+      onEnd?: () => void;
+      onError?: (err: string) => void;
+    } = {},
+  ): Promise<boolean> {
+    if (!audioUrl) {
+      options.onEnd?.();
+      return false;
+    }
+    this.stop();
+    const requestId = ++this.speakRequestId;
+    const volume = options.volume ?? 1;
+    const ok = await this.playAudioUrl(audioUrl, volume, requestId, options);
+    if (!ok && this.speakRequestId === requestId) {
+      this.speakingState = false;
+    }
+    return ok;
+  }
+
   speak(text: string, options: SpeechOptions = {}): void {
     const cleaned = text.trim();
     if (!cleaned) {
@@ -526,8 +559,21 @@ class SpeechService {
     }
 
     // 3. On static GitHub Pages / mobile web:
-    // Never block 35-65s on slow Gemini preview TTS! Speak IMMEDIATELY (<100ms) with warm,
-    // gesture-primed native speechSynthesis so every click produces instant audible sound.
+    // If Cloudflare Azure Neural TTS hasn't been ruled out yet, try it (~0.3s, 2.5s cap).
+    // Once deployed, EVERY card automatically upgrades to 0.3s Microsoft Neural Voice!
+    // If Azure isn't configured yet, immediately fall back to instant warm speechSynthesis.
+    if (isCloudAzureTtsAvailable()) {
+      void fetchCloudAzureTtsUrl(cleaned, locale, voiceMode, 2500).then(async (azureUrl) => {
+        if (this.speakRequestId !== requestId) return;
+        if (azureUrl) {
+          const ok = await this.playAudioUrl(azureUrl, volume, requestId, options);
+          if (ok || this.speakRequestId !== requestId) return;
+        }
+        this.speakViaBrowserSynthesis(cleaned, options, requestId);
+      });
+      return;
+    }
+
     this.speakViaBrowserSynthesis(cleaned, options, requestId);
   }
 
