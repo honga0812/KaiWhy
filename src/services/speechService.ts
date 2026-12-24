@@ -303,7 +303,10 @@ class SpeechService {
 
     if (ctx.state === 'suspended') {
       try {
-        await ctx.resume();
+        await Promise.race([
+          ctx.resume(),
+          new Promise<void>((resolve) => globalThis.setTimeout(resolve, 300)),
+        ]);
       } catch {
         return false;
       }
