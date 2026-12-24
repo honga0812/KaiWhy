@@ -742,53 +742,37 @@ export async function generateBedtimeRadioShow(params: {
   }
 }
 
+export function getCachedNeuralTtsUrl(
+  text: string,
+  locale: Locale,
+  voiceMode: 'zh' | 'en' | 'bedtime',
+): string | null {
+  const cacheKey = `${voiceMode}|${locale}|${text}`;
+  return ttsUrlCache.get(cacheKey) ?? null;
+}
+
 export async function fetchNeuralTtsUrl(
   text: string,
   locale: Locale,
   voiceMode: 'zh' | 'en' | 'bedtime',
+  options: { timeoutMs?: number } = {},
 ): Promise<string> {
   const cacheKey = `${voiceMode}|${locale}|${text}`;
   const cached = ttsUrlCache.get(cacheKey);
   if (cached) return cached;
 
-  // Primary: Gemini Emotional AI TTS via Cloudflare Worker Gateway
-  try {
-    const prompt = buildTtsPrompt(text, locale, voiceMode);
-    const resp = await callCloudGateway(
-      TTS_MODEL,
-      {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: 'Aoede',
-              },
-            },
-          },
-        },
-      },
-      35000,
-    );
+  const timeoutMs = options.timeoutMs ?? 3500;
 
-    const parts = resp.candidates?.[0]?.content?.parts ?? [];
-    for (const part of parts) {
-      if (part.inlineData?.data) {
-        const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
-        const url = base64AudioToObjectUrl(part.inlineData.data, mime);
-        ttsUrlCache.set(cacheKey, url);
-        return url;
-      }
-    }
-    throw new Error('No audio inlineData returned by Gemini TTS');
-  } catch (cloudErr) {
-    // Fallback ONLY if running locally and local /api/tts is available
-    if (isLocalhostHost()) {
+  // 1. On localhost, prefer fast local /api/tts (Edge Neural TTS, ~300-600ms)
+  if (isLocalhostHost()) {
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+    try {
       const res = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, locale, voiceMode }),
+        signal: controller.signal,
       });
       if (res.ok) {
         const blob = await res.blob();
@@ -796,7 +780,41 @@ export async function fetchNeuralTtsUrl(
         ttsUrlCache.set(cacheKey, url);
         return url;
       }
+    } catch {
+      // Fall through to cloud TTS
+    } finally {
+      globalThis.clearTimeout(timer);
     }
-    throw cloudErr;
   }
+
+  // 2. Cloud Gemini Emotional AI TTS with strict timeout (never hang 35-65s!)
+  const prompt = buildTtsPrompt(text, locale, voiceMode);
+  const resp = await callCloudGateway(
+    TTS_MODEL,
+    {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: 'Aoede',
+            },
+          },
+        },
+      },
+    },
+    timeoutMs,
+  );
+
+  const parts = resp.candidates?.[0]?.content?.parts ?? [];
+  for (const part of parts) {
+    if (part.inlineData?.data) {
+      const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
+      const url = base64AudioToObjectUrl(part.inlineData.data, mime);
+      ttsUrlCache.set(cacheKey, url);
+      return url;
+    }
+  }
+  throw new Error('No audio inlineData returned by Gemini TTS');
 }
