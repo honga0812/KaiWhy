@@ -307,8 +307,8 @@ export function App() {
             <span>
               {backendHealth.provider === 'gemini'
                 ? profile.locale === 'zh-TW'
-                  ? `Gemini 雲端 AI 已連線：${backendHealth.llmModel} · 真 AI 繪本生圖 · 自然老師語音`
-                  : `Gemini 云端 AI 已连接：${backendHealth.llmModel} · 真 AI 绘本生图 · 自然老师语音`
+                  ? 'Gemini 雲端 AI 已連線 · 擬真情感老師語音 · 雲端語音辨識 & 生圖'
+                  : 'Gemini 云端 AI 已连接 · 拟真情感老师语音 · 云端语音识别 & 生图'
                 : profile.locale === 'zh-TW'
                   ? `本地 AI 已連線：${backendHealth.llmModel} · Whisper 語音 · 自然中文老師`
                   : `本地 AI 已连接：${backendHealth.llmModel} · Whisper 语音 · 自然中文老师`}

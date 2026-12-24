@@ -209,7 +209,11 @@ class SpeechService {
         audio.muted = false;
         audio.volume = options.volume ?? 1;
         audio.src = audioUrl;
-        audio.currentTime = 0;
+        try {
+          audio.currentTime = 0;
+        } catch {
+          // Safari/iOS resets to 0 automatically when assigning a new WAV blob URL
+        }
 
         audio.onended = () => {
           if (this.speakRequestId !== requestId) return;
