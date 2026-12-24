@@ -89,30 +89,25 @@ class SpeechService {
       // Ignore AudioContext errors on restricted environments
     }
 
-    if (this.isUnlocked && this.sharedAudio) return;
-
     try {
       const audio = this.ensureSharedAudio();
-      // Only prime with silent WAV if nothing real is currently playing
+      // Only prime with silent WAV if nothing real is currently playing.
+      // CRITICAL: MUST be unmuted (muted = false, volume = 1) so Safari/iOS/Chrome
+      // genuinely grant unmuted autoplay permission for subsequent async WAV playback!
       if (!this.speakingState) {
-        audio.muted = true;
+        audio.muted = false;
+        audio.volume = 1;
         audio.src = SILENT_WAV_DATA_URI;
         const p = audio.play();
         if (p && typeof p.then === 'function') {
           void p
             .then(() => {
-              if (!this.speakingState) {
-                audio.pause();
-                audio.currentTime = 0;
-              }
-              audio.muted = false;
               this.isUnlocked = true;
             })
             .catch(() => {
-              audio.muted = false;
+              // Ignore if called outside a real user gesture
             });
         } else {
-          audio.muted = false;
           this.isUnlocked = true;
         }
       }
@@ -231,14 +226,16 @@ class SpeechService {
         return audio.play().catch((err: unknown) => {
           if (this.speakRequestId !== requestId) return;
           const errName = (err as { name?: string } | null)?.name ?? '';
-          // NEVER fall back to robotic speechSynthesis when /api/tts succeeded but autoplay was blocked
+          console.warn('[KaiWhy TTS] audio.play() blocked or failed:', errName, err);
+          // NEVER fall back to robotic speechSynthesis when Cloud TTS succeeded
           this.speakingState = false;
           options.onError?.(errName || 'play-blocked');
           options.onEnd?.();
         });
       })
-      .catch(() => {
-        // Only fall back to browser speechSynthesis when /api/tts actually network-fails
+      .catch((err: unknown) => {
+        console.warn('[KaiWhy TTS] Cloud TTS failed, falling back to browser speech:', err);
+        // Only fall back to browser speechSynthesis when Cloud TTS actually network-fails
         if (this.speakRequestId !== requestId) return;
         this.fallbackBrowserSpeak(cleaned, options, requestId);
       });

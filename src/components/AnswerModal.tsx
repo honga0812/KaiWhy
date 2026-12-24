@@ -150,6 +150,7 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
     );
 
   const handleToggleSpeech = () => {
+    speechService.unlockAudio();
     if (isSpeaking) {
       speechService.stop();
       setIsSpeaking(false);
@@ -165,6 +166,7 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
   };
 
   const handleSpeakKeyword = (word: string) => {
+    speechService.unlockAudio();
     speechService.speak(word, {
       lang: 'en-US',
       rate: 0.82,
@@ -416,7 +418,10 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
           <div className="flex items-center gap-1.5 bg-[#FFFDF7] p-1 rounded-2xl border border-[#CBE7FA]">
             <button
               type="button"
-              onClick={() => setTeacherLang('zh')}
+              onClick={() => {
+                speechService.unlockAudio();
+                setTeacherLang('zh');
+              }}
               className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-sm font-extrabold transition-all cursor-pointer ${
                 teacherLang === 'zh'
                   ? 'bg-[#38BDF8] text-white shadow-[0_3px_0_#0284C7]'
@@ -429,6 +434,7 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                speechService.unlockAudio();
                 if (!isPro && onOpenPaywall) {
                   speechService.stop();
                   onOpenPaywall(

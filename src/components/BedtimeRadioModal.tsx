@@ -135,20 +135,23 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
     [safePlaylist, ageTier, locale, childName, clearPendingAdvance, stopPlayback],
   );
 
-  // Cleanup when modal closes or unmounts
+  // Cleanup ONLY when modal closes (do NOT depend on timerMinutes so changing timer never stops audio!)
   useEffect(() => {
     if (!isOpen) {
       stopPlayback();
       setEyeCareMode(false);
       setTimerFinished(false);
       setCurrentIndex(0);
-      setRemainingSeconds(timerMinutes * 60);
     }
+  }, [isOpen, stopPlayback]);
+
+  // Stop playback cleanly on unmount
+  useEffect(() => {
     return () => {
       clearPendingAdvance();
       speechService.stop();
     };
-  }, [isOpen, stopPlayback, clearPendingAdvance, timerMinutes]);
+  }, [clearPendingAdvance]);
 
   // Countdown sleep timer
   useEffect(() => {
@@ -170,6 +173,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   if (!isOpen) return null;
 
   const handleTogglePlay = () => {
+    speechService.unlockAudio();
     if (isPlaying) {
       stopPlayback();
     } else {
@@ -181,6 +185,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   };
 
   const handleSelectTrack = (idx: number) => {
+    speechService.unlockAudio();
     setCurrentIndex(idx);
     if (remainingSeconds <= 0) {
       setRemainingSeconds(timerMinutes * 60);
@@ -189,6 +194,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   };
 
   const handlePrev = () => {
+    speechService.unlockAudio();
     if (safePlaylist.length === 0) return;
     const prevIdx =
       currentIndex > 0 ? currentIndex - 1 : safePlaylist.length - 1;
@@ -196,6 +202,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   };
 
   const handleNext = () => {
+    speechService.unlockAudio();
     if (safePlaylist.length === 0) return;
     const nextIdx = (currentIndex + 1) % safePlaylist.length;
     handleSelectTrack(nextIdx);
