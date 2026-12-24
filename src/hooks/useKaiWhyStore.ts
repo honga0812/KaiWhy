@@ -1232,28 +1232,55 @@ export function useKaiWhyStore() {
   );
 
   const getBedtimePlaylist = useCallback(
-    (limit = 5): QuestionCard[] => {
-      const gentleIds = ['why-sleep', 'moon-shapes', 'stars-twinkle', 'clouds-float', 'cat-purr'];
-      const picked: QuestionCard[] = [];
-      const seen = new Set<string>();
+    (limit = 3, seed?: number): QuestionCard[] => {
+      const effectiveSeed = seed ?? Date.now();
+      const allThemes: ThemeId[] = ['animals', 'space', 'body', 'nature', 'life', 'wonder'];
 
-      for (const item of collectedCards.slice(0, 3)) {
-        picked.push(item.card);
-        seen.add(item.card.id);
-      }
-      for (const id of gentleIds) {
-        if (picked.length >= limit) break;
-        if (!seen.has(id)) {
-          const card = questionMap.get(id);
-          if (card) {
-            picked.push(card);
-            seen.add(id);
-          }
+      // Compute active child's favorite themes from their collected records
+      const themeCounts = new Map<ThemeId, number>();
+      for (const r of records) {
+        const card = questionMap.get(r.questionId);
+        if (card) {
+          themeCounts.set(card.theme, (themeCounts.get(card.theme) ?? 0) + 1);
         }
       }
-      return picked.slice(0, limit);
+      const favoriteThemes = [...themeCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([theme]) => theme)
+        .slice(0, 2);
+
+      // 70% focus on active child's favorite theme, 30% surprise theme from the 502-card library
+      const roll = hashString(`bedtime-theme:${effectiveActiveChildId}:${effectiveSeed}`) % 100;
+      let focusTheme: ThemeId;
+      if (favoriteThemes.length > 0 && roll < 70) {
+        const favIdx = hashString(`bedtime-fav:${effectiveSeed}`) % favoriteThemes.length;
+        focusTheme = favoriteThemes[favIdx];
+      } else {
+        const surprisePool = allThemes.filter((t) => !favoriteThemes.includes(t));
+        const pool = surprisePool.length > 0 ? surprisePool : allThemes;
+        focusTheme = pool[hashString(`bedtime-surp:${effectiveSeed}`) % pool.length];
+      }
+
+      const themeCards = questions.filter((q) => q.theme === focusTheme);
+      const scored = (themeCards.length >= limit ? themeCards : questions)
+        .map((card) => ({
+          card,
+          score: hashString(`bedtime-pick:${effectiveSeed}:${card.id}`),
+        }))
+        .sort((a, b) => a.score - b.score);
+
+      const picked: QuestionCard[] = [];
+      const seen = new Set<string>();
+      for (const item of scored) {
+        if (picked.length >= limit) break;
+        if (!seen.has(item.card.id)) {
+          picked.push(item.card);
+          seen.add(item.card.id);
+        }
+      }
+      return picked;
     },
-    [collectedCards, questionMap],
+    [records, questionMap, questions, effectiveActiveChildId],
   );
 
   return {

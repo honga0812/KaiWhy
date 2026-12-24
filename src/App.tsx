@@ -80,6 +80,7 @@ export function App() {
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
   const [paywallHighlight, setPaywallHighlight] = useState<string | null>(null);
   const [isBedtimeRadioOpen, setIsBedtimeRadioOpen] = useState(false);
+  const [bedtimeSeed, setBedtimeSeed] = useState<number>(() => Date.now());
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isAskingAi, setIsAskingAi] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState('');
@@ -111,7 +112,10 @@ export function App() {
 
   const nearby = useMemo(() => getNearbyQuestions(8), [getNearbyQuestions]);
 
-  const bedtimePlaylist = useMemo(() => getBedtimePlaylist(6), [getBedtimePlaylist]);
+  const bedtimePlaylist = useMemo(
+    () => getBedtimePlaylist(3, bedtimeSeed),
+    [getBedtimePlaylist, bedtimeSeed],
+  );
 
   const handleToggleLocale = useCallback(() => {
     updateProfile({ locale: profile.locale === 'zh-TW' ? 'zh-CN' : 'zh-TW' });
@@ -228,6 +232,7 @@ export function App() {
     setActiveCard(null);
     setActiveAskResult(null);
     setActiveOralEval(null);
+    setBedtimeSeed(Date.now());
     setIsBedtimeRadioOpen(true);
   }, []);
 
@@ -447,6 +452,7 @@ export function App() {
         onClose={() => setIsBedtimeRadioOpen(false)}
         profile={profile}
         playlist={bedtimePlaylist}
+        onRefreshEpisode={() => setBedtimeSeed(Date.now())}
         onOpenParentGate={() => {
           setIsBedtimeRadioOpen(false);
           setIsParentGateOpen(true);

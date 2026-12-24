@@ -2,6 +2,7 @@ import type {
   AgeTier,
   Locale,
   LocalizedText,
+  QuestionCard,
   ThemeId,
   TierContent,
   UserProfile,
@@ -512,6 +513,233 @@ function isLocalhostHost(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname;
   return host === 'localhost' || host === '127.0.0.1';
+}
+
+export interface BedtimeSegment {
+  id: string;
+  kind: 'intro' | 'story' | 'outro';
+  cardId?: string;
+  label: string;
+  script: string;
+}
+
+export interface BedtimeRadioEpisode {
+  episodeTitle: string;
+  themeLabel: string;
+  segments: BedtimeSegment[];
+}
+
+function buildFallbackBedtimeEpisode(params: {
+  cards: QuestionCard[];
+  childName: string;
+  ageTier: AgeTier;
+  locale: Locale;
+}): BedtimeRadioEpisode {
+  const { cards, childName, ageTier, locale } = params;
+  const isTW = locale === 'zh-TW';
+  const safeCards = cards.slice(0, 3);
+  const name = childName || (isTW ? '小寶貝' : '小宝贝');
+
+  const q = (idx: number) =>
+    safeCards[idx]?.questionZh[locale] ?? (isTW ? '奇妙的自然秘密' : '奇妙的自然秘密');
+  const a = (idx: number) => {
+    const card = safeCards[idx];
+    if (!card) return '';
+    const full = card.tiers[ageTier]?.answerZh[locale] ?? card.tiers['3-5'].answerZh[locale];
+    return full.length > 88 ? `${full.slice(0, 86)}……` : full;
+  };
+
+  const segments: BedtimeSegment[] = [
+    {
+      id: 'seg-intro',
+      kind: 'intro',
+      label: isTW ? '🌙 晚安開場' : '🌙 晚安开场',
+      script: isTW
+        ? `哈囉 ${name}，鑽進軟綿綿的被窩了嗎？今晚晚安電台要帶你輕輕聽三個有趣的小秘密喔！`
+        : `哈啰 ${name}，钻进软绵绵的被窝了吗？今晚晚安电台要带你轻轻听三个有趣的小秘密哦！`,
+    },
+    ...safeCards.map((card, idx): BedtimeSegment => {
+      const bridge =
+        idx === 0
+          ? isTW
+            ? `第一個小秘密是：${q(0)}`
+            : `第一个小秘密是：${q(0)}`
+          : idx === 1
+            ? isTW
+              ? `說到剛剛的小秘密，你一定也好奇：${q(1)}`
+              : `说到刚刚的小秘密，你一定也好奇：${q(1)}`
+            : isTW
+              ? `最後一個睡前小發現是：${q(2)}`
+              : `最后一个睡前小发现是：${q(2)}`;
+      return {
+        id: `seg-story-${idx + 1}`,
+        kind: 'story',
+        cardId: card.id,
+        label: q(idx),
+        script: `${bridge}${a(idx)}`,
+      };
+    }),
+    {
+      id: 'seg-outro',
+      kind: 'outro',
+      label: isTW ? '✨ 晚安道別' : '✨ 晚安道别',
+      script: isTW
+        ? `今晚的故事就說到這裡囉，${name}，閉上眼睛帶著好奇心星星甜甜入睡吧，晚安！`
+        : `今晚的故事就说到这里啦，${name}，闭上眼睛带着好奇心星星甜甜入睡吧，晚安！`,
+    },
+  ];
+
+  return {
+    episodeTitle: isTW ? `${name}的星光好奇心晚安特輯` : `${name}的星光好奇心晚安特辑`,
+    themeLabel: isTW ? '星光晚安精選' : '星光晚安精选',
+    segments,
+  };
+}
+
+export async function generateBedtimeRadioShow(params: {
+  cards: QuestionCard[];
+  childName: string;
+  ageTier: AgeTier;
+  locale: Locale;
+}): Promise<BedtimeRadioEpisode> {
+  const safeCards = params.cards.slice(0, 3);
+  if (safeCards.length === 0) {
+    return buildFallbackBedtimeEpisode(params);
+  }
+
+  const isTW = params.locale === 'zh-TW';
+  const name = params.childName || (isTW ? '小寶貝' : '小宝贝');
+
+  const cardSummaries = safeCards
+    .map((c, idx) => {
+      const q = c.questionZh[params.locale];
+      const ans = c.tiers[params.ageTier]?.answerZh[params.locale] ?? c.tiers['3-5'].answerZh[params.locale];
+      return `${idx + 1}. [cardId: ${c.id}] 問題：${q}\n   科學重點：${ans}`;
+    })
+    .join('\n');
+
+  const systemPrompt = isTW
+    ? `你是 KaiWhy 最溫柔、聲音像月光一樣療癒的「睡前十萬個為什麼」廣播電台女主播。
+請將 3 個小朋友的好奇問題，編織成一集自然流暢、有起承轉合的睡前廣播節目（絕對不要像念百科條目一樣生硬列點，而是用聊天說故事的語氣把 3 個問題自然串起來！）。
+
+嚴格要求（繁體中文台灣用語，純 JSON 輸出）：
+1. episodeTitle：8–16 字溫馨節目名稱（例如「星光下的動物小秘密」）。
+2. themeLabel：4–8 字今晚主題標籤。
+3. segments 必須剛好 5 段（依序為 intro → story1 → story2 → story3 → outro）：
+   - 第 1 段 (kind: "intro")：親切叫出「${name}」，問問有沒有蓋好暖暖的小被子，輕輕預告今晚的 3 個奇妙小發現。字數嚴格控制在 35–55 字（讓開播語音 2 秒極速出來）。
+   - 第 2 段 (kind: "story", cardId 為第 1 題 id)：用溫柔說故事口吻講解第 1 題的真實科學小秘密，60–85 字。
+   - 第 3 段 (kind: "story", cardId 為第 2 題 id)：必須有自然的口語銜接（例如「說到剛剛的……其實……」），順暢過渡並講解第 2 題，65–90 字。
+   - 第 4 段 (kind: "story", cardId 為第 3 題 id)：自然銜接第 2 題與第 3 題並溫柔講解第 3 題，65–90 字。
+   - 第 5 段 (kind: "outro")：輕柔收尾，向「${name}」道晚安祝好夢，35–50 字。
+
+輸出格式：
+{
+  "episodeTitle": "...",
+  "themeLabel": "...",
+  "segments": [
+    { "id": "seg-intro", "kind": "intro", "label": "🌙 晚安開場", "script": "..." },
+    { "id": "seg-story-1", "kind": "story", "cardId": "...", "label": "短標題", "script": "..." },
+    { "id": "seg-story-2", "kind": "story", "cardId": "...", "label": "短標題", "script": "..." },
+    { "id": "seg-story-3", "kind": "story", "cardId": "...", "label": "短標題", "script": "..." },
+    { "id": "seg-outro", "kind": "outro", "label": "✨ 晚安道別", "script": "..." }
+  ]
+}`
+    : `你是 KaiWhy 最温柔、声音像月光一样疗愈的“睡前十万个为什么”广播电台女主播。
+请将 3 个小朋友的好奇问题，编织成一集自然流畅、有起承转合的睡前广播节目（绝对不要像念百科条目一样生硬列点，而是用聊天讲故事的语气把 3 个问题自然串起来！）。
+
+严格要求（简体中文，纯 JSON 输出）：
+1. episodeTitle：8–16 字温馨节目名称（例如“星光下的动物小秘密”）。
+2. themeLabel：4–8 字今晚主题标签。
+3. segments 必须刚好 5 段（依序为 intro → story1 → story2 → story3 → outro）：
+   - 第 1 段 (kind: "intro")：亲切叫出“${name}”，问问有没有盖好暖暖的小被子，轻轻预告今晚的 3 个奇妙小发现。字数严格控制在 35–55 字（让开播语音 2 秒极速出来）。
+   - 第 2 段 (kind: "story", cardId 为第 1 题 id)：用温柔讲故事口吻讲解第 1 题的真实科学小秘密，60–85 字。
+   - 第 3 段 (kind: "story", cardId 为第 2 题 id)：必须有自然的口语衔接（例如“说到刚刚的……其实……”），顺畅过渡并讲解第 2 题，65–90 字。
+   - 第 4 段 (kind: "story", cardId 为第 3 题 id)：自然衔接第 2 题与第 3 题并温柔讲解第 3 题，65–90 字。
+   - 第 5 段 (kind: "outro")：轻柔收尾，向“${name}”道晚安祝好梦，35–50 字。
+
+输出格式：
+{
+  "episodeTitle": "...",
+  "themeLabel": "...",
+  "segments": [
+    { "id": "seg-intro", "kind": "intro", "label": "🌙 晚安开场", "script": "..." },
+    { "id": "seg-story-1", "kind": "story", "cardId": "...", "label": "短标题", "script": "..." },
+    { "id": "seg-story-2", "kind": "story", "cardId": "...", "label": "短标题", "script": "..." },
+    { "id": "seg-story-3", "kind": "story", "cardId": "...", "label": "短标题", "script": "..." },
+    { "id": "seg-outro", "kind": "outro", "label": "✨ 晚安道别", "script": "..." }
+  ]
+}`;
+
+  try {
+    const resp = await callCloudGateway(
+      TEXT_MODEL,
+      {
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `小聽眾：${name}（年齡段 ${params.ageTier}）\n今晚精選 3 題：\n${cardSummaries}\n請輸出 5 段連貫溫柔的廣播節目 JSON。`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.65,
+          responseMimeType: 'application/json',
+        },
+      },
+      25000,
+    );
+
+    const parsed = parseGeminiJson<Partial<BedtimeRadioEpisode>>(extractTextFromGemini(resp));
+    if (!Array.isArray(parsed.segments) || parsed.segments.length < 3) {
+      return buildFallbackBedtimeEpisode(params);
+    }
+
+    let storyIdx = 0;
+    const normalizedSegments: BedtimeSegment[] = parsed.segments
+      .filter((s): s is BedtimeSegment => Boolean(s && typeof s.script === 'string' && s.script.trim()))
+      .map((seg, i) => {
+        const kind: 'intro' | 'story' | 'outro' =
+          seg.kind === 'intro' || seg.kind === 'outro' || seg.kind === 'story'
+            ? seg.kind
+            : i === 0
+              ? 'intro'
+              : i === parsed.segments!.length - 1
+                ? 'outro'
+                : 'story';
+        let cardId = seg.cardId;
+        if (kind === 'story') {
+          cardId = cardId || safeCards[storyIdx]?.id;
+          storyIdx += 1;
+        }
+        return {
+          id: seg.id || `seg-${i}`,
+          kind,
+          cardId,
+          label: seg.label || (kind === 'intro' ? (isTW ? '🌙 晚安開場' : '🌙 晚安开场') : kind === 'outro' ? (isTW ? '✨ 晚安道別' : '✨ 晚安道别') : (safeCards[Math.max(0, storyIdx - 1)]?.questionZh[params.locale] ?? '')),
+          script: seg.script.trim(),
+        };
+      });
+
+    if (normalizedSegments.length < 3) {
+      return buildFallbackBedtimeEpisode(params);
+    }
+
+    return {
+      episodeTitle:
+        (parsed.episodeTitle ?? '').trim() ||
+        (isTW ? `${name}的星光晚安特輯` : `${name}的星光晚安特辑`),
+      themeLabel:
+        (parsed.themeLabel ?? '').trim() ||
+        (isTW ? 'AI 晚安主播特調' : 'AI 晚安主播特调'),
+      segments: normalizedSegments,
+    };
+  } catch {
+    return buildFallbackBedtimeEpisode(params);
+  }
 }
 
 export async function fetchNeuralTtsUrl(
