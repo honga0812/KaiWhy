@@ -562,11 +562,9 @@ class SpeechService {
     }
 
     // 3. On static GitHub Pages / mobile web:
-    // If Cloudflare Azure Neural TTS hasn't been ruled out yet, try it (~0.3s, 2.5s cap).
-    // Once deployed, EVERY card automatically upgrades to 0.3s Microsoft Neural Voice!
-    // If Azure isn't configured yet, immediately fall back to instant warm speechSynthesis.
+    // Use Cloudflare Azure Neural TTS (~0.3-2s, generous 8s cap so mobile networks never abort prematurely).
     if (isCloudAzureTtsAvailable()) {
-      void fetchCloudAzureTtsUrl(cleaned, locale, voiceMode, 2500).then(async (azureUrl) => {
+      void fetchCloudAzureTtsUrl(cleaned, locale, voiceMode, 8000).then(async (azureUrl) => {
         if (this.speakRequestId !== requestId) return;
         if (azureUrl) {
           const ok = await this.playAudioUrl(azureUrl, volume, requestId, options);

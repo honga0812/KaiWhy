@@ -797,7 +797,7 @@ export async function fetchCloudAzureTtsUrl(
   text: string,
   locale: Locale,
   voiceMode: 'zh' | 'en' | 'bedtime',
-  timeoutMs = 3000,
+  timeoutMs = 8000,
 ): Promise<string | null> {
   const cacheKey = `${voiceMode}|${locale}|${text}`;
   const cached = ttsUrlCache.get(cacheKey);

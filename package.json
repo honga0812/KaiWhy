@@ -1,7 +1,7 @@
 {
   "name": "kaiwhy",
   "private": true,
-  "version": "26.16.3",
+  "version": "26.16.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
