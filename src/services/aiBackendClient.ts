@@ -894,21 +894,25 @@ export async function fetchCloudAzureTtsUrl(
  * 2) Fast Cloudflare Azure Neural TTS (~0.3s when Worker secret is configured)
  * 3) Gemini 2.5 Flash Preview Emotional TTS (`Aoede`, 95s timeout, PCM16 24kHz -> WAV)
  */
+export type BedtimeVoiceEngine = 'gemini' | 'azure';
+
 export async function fetchGeminiBedtimeTtsUrl(
   text: string,
   locale: Locale,
+  engine: BedtimeVoiceEngine = 'gemini',
   timeoutMs = 95000,
 ): Promise<string> {
-  const cacheKey = `bedtime|${locale}|${text}`;
+  const cacheKey = `bedtime-${engine}|${locale}|${text}`;
   const cached = ttsUrlCache.get(cacheKey);
   if (cached) return cached;
 
-  // Try fast Cloudflare Azure Neural TTS first (~0.3-1.5s, 8s cap so it never falls back prematurely)
-  const azureUrl = await fetchCloudAzureTtsUrl(text, locale, 'bedtime', 8000);
-  if (azureUrl) return azureUrl;
+  if (engine === 'azure') {
+    const azureUrl = await fetchCloudAzureTtsUrl(text, locale, 'bedtime', 8000);
+    if (azureUrl) return azureUrl;
+  }
 
-  // On localhost, try local /api/tts before waiting on Gemini preview TTS
-  if (isLocalhostHost()) {
+  // On localhost, try local /api/tts if user chose azure/fast mode
+  if (engine === 'azure' && isLocalhostHost()) {
     const controller = new AbortController();
     const timer = globalThis.setTimeout(() => controller.abort(), 4500);
     try {

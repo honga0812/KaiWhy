@@ -81,8 +81,8 @@ function resolveVoiceConfig({ lang, locale, mode, voiceMode, role, rate }) {
     return {
       voice: "zh-CN-XiaoxiaoNeural",
       xmlLang: "zh-CN",
-      prosodyRate: isBedtime ? "-6%" : "-2%",
-      prosodyPitch: isBedtime ? "-2%" : "+0%",
+      prosodyRate: isBedtime ? "-3%" : "-2%",
+      prosodyPitch: "",
       expressStyle: isBedtime ? "affectionate" : "",
       openAiVoice: "nova",
     };
@@ -91,11 +91,11 @@ function resolveVoiceConfig({ lang, locale, mode, voiceMode, role, rate }) {
   if (lowerLang === "zh-tw" || lowerLang === "zh_tw" || effectiveMode === "zh" || effectiveMode === "bedtime") {
     const isBedtime = effectiveMode === "bedtime";
     return {
-      // HsiaoYuNeural at natural -6% pace & -2% pitch: warm, gentle, clear without unnatural syllable stretching
+      // HsiaoYuNeural with ZERO pitch-warping (omitting pitch avoids robotic artifacts on sentence-final particles)
       voice: isBedtime ? "zh-TW-HsiaoYuNeural" : "zh-TW-HsiaoChenNeural",
       xmlLang: "zh-TW",
-      prosodyRate: isBedtime ? "-6%" : "-2%",
-      prosodyPitch: isBedtime ? "-2%" : "+0%",
+      prosodyRate: isBedtime ? "-3%" : "-2%",
+      prosodyPitch: "",
       expressStyle: "",
       openAiVoice: "nova",
     };
@@ -212,7 +212,8 @@ async function handleNeuralTts(request, env, ctx, url) {
 
   // 2. Primary: Microsoft Azure AI Speech (500,000 chars/month FREE F0 tier)
   if (env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION) {
-    const innerProsody = `<prosody rate='${prosodyRate}' pitch='${prosodyPitch}'>${escapeXml(text)}</prosody>`;
+    const pitchAttr = prosodyPitch ? ` pitch='${prosodyPitch}'` : "";
+    const innerProsody = `<prosody rate='${prosodyRate}'${pitchAttr}>${escapeXml(text)}</prosody>`;
     const voiceBody = expressStyle
       ? `<mstts:express-as style='${expressStyle}' styledegree='1.3'>${innerProsody}</mstts:express-as>`
       : innerProsody;

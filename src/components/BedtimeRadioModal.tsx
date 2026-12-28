@@ -24,6 +24,7 @@ import {
   fetchGeminiBedtimeTtsUrl,
   generateBedtimeRadioShow,
   type BedtimeRadioEpisode,
+  type BedtimeVoiceEngine,
 } from '../services/aiBackendClient';
 import { getCardArtDataUrl } from '../services/cardArtGenerator';
 import { speechService } from '../services/speechService';
@@ -106,6 +107,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   const [timerFinished, setTimerFinished] = useState(false);
   const [selectedBgmId, setSelectedBgmId] = useState<BgmTrackId>('bgm4');
   const [bgmVolume, setBgmVolume] = useState<number>(0.18);
+  const [voiceEngine, setVoiceEngine] = useState<BedtimeVoiceEngine>('gemini');
 
   const isPlayingRef = useRef(false);
   const playbackSessionRef = useRef(0);
@@ -372,7 +374,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
       await Promise.allSettled(
         built.segments.map(async (seg, idx) => {
           try {
-            const url = await fetchGeminiBedtimeTtsUrl(seg.script, locale);
+            const url = await fetchGeminiBedtimeTtsUrl(seg.script, locale, voiceEngine);
             if (playbackSessionRef.current === sessionId && url) {
               urls[idx] = url;
             }
@@ -412,6 +414,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
       childName,
       ageTier,
       locale,
+      voiceEngine,
     ],
   );
 
@@ -538,6 +541,15 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
     onRefreshEpisode?.();
   };
 
+  const handleSelectVoiceEngine = (nextEngine: BedtimeVoiceEngine) => {
+    if (nextEngine === voiceEngine) return;
+    stopPlayback('idle');
+    setVoiceEngine(nextEngine);
+    setAudioUrls([]);
+    setRecordedCount(0);
+    setCurrentSegIndex(0);
+  };
+
   const handleClose = () => {
     stopPlayback('idle');
     onClose();
@@ -548,9 +560,13 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
       ? isTw
         ? `✍️ 晚安主播正在為 ${childName} 編寫今晚 5 段專屬廣播稿...`
         : `✍️ 晚安主播正在为 ${childName} 编写今晚 5 段专属广播稿...`
-      : isTw
-        ? `🎙️ 溫柔晚安主播錄製中...（已完成 ${recordedCount} / ${totalChapters} 段）`
-        : `🎙️ 温柔晚安主播录制中...（已完成 ${recordedCount} / ${totalChapters} 段）`;
+      : voiceEngine === 'gemini'
+        ? isTw
+          ? `🎙️ Google Gemini 情感主播錄製中...（已完成 ${recordedCount} / ${totalChapters} 段）`
+          : `🎙️ Google Gemini 情感主播录制中...（已完成 ${recordedCount} / ${totalChapters} 段）`
+        : isTw
+          ? `⚡ Azure 溫柔極速主播錄製中...（已完成 ${recordedCount} / ${totalChapters} 段）`
+          : `⚡ Azure 温柔极速主播录制中...（已完成 ${recordedCount} / ${totalChapters} 段）`;
 
   return (
     <div
@@ -932,6 +948,50 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
                 : '目前还没有可播放的晚安故事哦'}
             </div>
           )}
+
+          {/* Voice Engine Switcher: Google Gemini Emotional vs Azure Fast */}
+          <div className="mb-3 rounded-2xl border border-white/15 bg-white/10 p-3 backdrop-blur-sm">
+            <div className="mb-2 flex items-center justify-between text-xs font-extrabold text-[#C7C3F0]">
+              <span>
+                {isTw ? '🎙️ 選擇晚安主播音色' : '🎙️ 选择晚安主播音色'}
+              </span>
+              <span className="text-[11px] font-bold text-[#FDE68A]">
+                {voiceEngine === 'gemini'
+                  ? isTw
+                    ? '極致自然感性 · 需錄製 30–50 秒'
+                    : '极致自然感性 · 需录制 30–50 秒'
+                  : isTw
+                    ? '0.3 秒極速開播 · 清晰平穩'
+                    : '0.3 秒极速开播 · 清晰平稳'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectVoiceEngine('gemini')}
+                data-testid="bedtime-engine-gemini"
+                className={`min-h-[44px] rounded-xl px-3 py-2 text-xs sm:text-sm font-black transition-all cursor-pointer ${
+                  voiceEngine === 'gemini'
+                    ? 'bg-[#FFB703] text-[#1E293B] shadow-[0_3px_0_#D98A00]'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                {isTw ? '✨ Google 情感主播' : '✨ Google 情感主播'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectVoiceEngine('azure')}
+                data-testid="bedtime-engine-azure"
+                className={`min-h-[44px] rounded-xl px-3 py-2 text-xs sm:text-sm font-black transition-all cursor-pointer ${
+                  voiceEngine === 'azure'
+                    ? 'bg-[#38BDF8] text-[#1E293B] shadow-[0_3px_0_#0284C7]'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                {isTw ? '⚡ Azure 極速主播' : '⚡ Azure 极速主播'}
+              </button>
+            </div>
+          </div>
 
           {/* KaiDraw Soft Background Music Selector */}
           <div className="mt-4 rounded-2xl border border-white/15 bg-white/10 p-3.5 backdrop-blur-sm space-y-2.5">
