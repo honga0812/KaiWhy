@@ -81,8 +81,8 @@ function resolveVoiceConfig({ lang, locale, mode, voiceMode, role, rate }) {
     return {
       voice: "zh-CN-XiaoxiaoNeural",
       xmlLang: "zh-CN",
-      prosodyRate: isBedtime ? "-16%" : "-2%",
-      prosodyPitch: isBedtime ? "-3%" : "+0%",
+      prosodyRate: isBedtime ? "-6%" : "-2%",
+      prosodyPitch: isBedtime ? "-2%" : "+0%",
       expressStyle: isBedtime ? "affectionate" : "",
       openAiVoice: "nova",
     };
@@ -91,11 +91,11 @@ function resolveVoiceConfig({ lang, locale, mode, voiceMode, role, rate }) {
   if (lowerLang === "zh-tw" || lowerLang === "zh_tw" || effectiveMode === "zh" || effectiveMode === "bedtime") {
     const isBedtime = effectiveMode === "bedtime";
     return {
-      // HsiaoYuNeural is warmer & softer for bedtime stories; HsiaoChenNeural is crisp & clear for Q&A
+      // HsiaoYuNeural at natural -6% pace & -2% pitch: warm, gentle, clear without unnatural syllable stretching
       voice: isBedtime ? "zh-TW-HsiaoYuNeural" : "zh-TW-HsiaoChenNeural",
       xmlLang: "zh-TW",
-      prosodyRate: isBedtime ? "-18%" : "-2%",
-      prosodyPitch: isBedtime ? "-4%" : "+0%",
+      prosodyRate: isBedtime ? "-6%" : "-2%",
+      prosodyPitch: isBedtime ? "-2%" : "+0%",
       expressStyle: "",
       openAiVoice: "nova",
     };

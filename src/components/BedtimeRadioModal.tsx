@@ -7,6 +7,7 @@ import {
   Loader2,
   Mic,
   Moon,
+  Music,
   Pause,
   Play,
   Radio,
@@ -15,6 +16,7 @@ import {
   SkipForward,
   Sparkles,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { getCopy, THEME_MAP, t } from '../data/i18n';
@@ -47,6 +49,16 @@ type StudioState =
   | 'error';
 
 const TIMER_OPTIONS = [5, 10, 15] as const;
+
+const BGM_TRACKS = [
+  { id: 'off', src: '', labelTw: '純人聲', labelCn: '纯人声' },
+  { id: 'bgm4', src: './audio/bgm/bgm4.mp3', labelTw: '✨ 星空搖籃曲', labelCn: '✨ 星空摇篮曲' },
+  { id: 'bgm5', src: './audio/bgm/bgm5.mp3', labelTw: '🌲 月光森林', labelCn: '🌲 月光森林' },
+  { id: 'bgm6', src: './audio/bgm/bgm6.mp3', labelTw: '☁️ 雲朵微風', labelCn: '☁️ 云朵微风' },
+  { id: 'bgm7', src: './audio/bgm/bgm7.mp3', labelTw: '🎵 夢幻八音盒', labelCn: '🎵 梦幻八音盒' },
+] as const;
+
+type BgmTrackId = (typeof BGM_TRACKS)[number]['id'];
 
 const TWINKLE_STARS = [
   { top: '8%', left: '12%', size: 6, delay: '0s' },
@@ -92,13 +104,68 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   const [remainingSeconds, setRemainingSeconds] = useState<number>(10 * 60);
   const [eyeCareMode, setEyeCareMode] = useState(false);
   const [timerFinished, setTimerFinished] = useState(false);
+  const [selectedBgmId, setSelectedBgmId] = useState<BgmTrackId>('bgm4');
+  const [bgmVolume, setBgmVolume] = useState<number>(0.18);
 
   const isPlayingRef = useRef(false);
   const playbackSessionRef = useRef(0);
   const nextSegTimeoutRef = useRef<number | null>(null);
+  const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const isLoading = studioState === 'scripting' || studioState === 'recording';
   const isPlaying = studioState === 'playing';
+
+  // Manage gentle KaiDraw background music alongside storyteller voice
+  useEffect(() => {
+    const stopBgm = () => {
+      if (bgmAudioRef.current) {
+        try {
+          bgmAudioRef.current.pause();
+        } catch {
+          // Ignore
+        }
+      }
+    };
+
+    if (!isOpen || selectedBgmId === 'off' || timerFinished || studioState === 'paused' || studioState === 'finished' || studioState === 'idle' || studioState === 'error') {
+      stopBgm();
+      return;
+    }
+
+    // Play soft looping BGM during scripting/recording/ready_tap/playing once user clicked Play
+    const track = BGM_TRACKS.find((tItem) => tItem.id === selectedBgmId);
+    if (!track || !track.src) {
+      stopBgm();
+      return;
+    }
+
+    if (!bgmAudioRef.current) {
+      bgmAudioRef.current = new Audio();
+      bgmAudioRef.current.loop = true;
+    }
+    const el = bgmAudioRef.current;
+    el.volume = bgmVolume;
+    if (!el.src.endsWith(track.src.replace(/^\.\//, ''))) {
+      el.src = track.src;
+    }
+    void el.play().catch(() => {
+      // Autoplay will succeed as soon as user interacts
+    });
+  }, [isOpen, selectedBgmId, bgmVolume, studioState, timerFinished]);
+
+  useEffect(() => {
+    return () => {
+      if (bgmAudioRef.current) {
+        try {
+          bgmAudioRef.current.pause();
+          bgmAudioRef.current.src = '';
+        } catch {
+          // Ignore
+        }
+        bgmAudioRef.current = null;
+      }
+    };
+  }, []);
 
   const clearPendingAdvance = useCallback(() => {
     if (nextSegTimeoutRef.current !== null) {
@@ -865,6 +932,59 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
                 : '目前还没有可播放的晚安故事哦'}
             </div>
           )}
+
+          {/* KaiDraw Soft Background Music Selector */}
+          <div className="mt-4 rounded-2xl border border-white/15 bg-white/10 p-3.5 backdrop-blur-sm space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-extrabold text-[#C7C3F0]">
+                <Music className="h-4 w-4 text-[#FDE68A]" />
+                <span>
+                  {isTw
+                    ? '晚安輕音樂（KaiDraw 畫室精選）'
+                    : '晚安轻音乐（KaiDraw 画室精选）'}
+                </span>
+              </div>
+
+              {selectedBgmId !== 'off' && (
+                <div className="flex items-center gap-2 text-xs font-bold text-[#C7C3F0]">
+                  <Volume2 className="h-3.5 w-3.5 text-[#FDE68A]" />
+                  <input
+                    type="range"
+                    min={5}
+                    max={40}
+                    value={Math.round(bgmVolume * 100)}
+                    onChange={(e) => setBgmVolume(Number(e.target.value) / 100)}
+                    aria-label={isTw ? '背景音樂音量' : '背景音乐音量'}
+                    className="w-20 accent-[#FFB703] cursor-pointer"
+                  />
+                  <span className="w-8 text-right tabular-nums">
+                    {Math.round(bgmVolume * 100)}%
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
+              {BGM_TRACKS.map((track) => {
+                const active = selectedBgmId === track.id;
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => setSelectedBgmId(track.id)}
+                    className={`min-h-[38px] shrink-0 rounded-xl px-3 py-1.5 text-xs font-extrabold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                      active
+                        ? 'bg-[#FFB703] text-[#1E293B] shadow-[0_2px_0_#D98A00]'
+                        : 'bg-white/10 text-white hover:bg-white/20'
+                    }`}
+                  >
+                    {track.id === 'off' && <VolumeX className="h-3.5 w-3.5" />}
+                    <span>{isTw ? track.labelTw : track.labelCn}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           {/* Sleep Timer + Eye-Care Mode Controls */}
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
