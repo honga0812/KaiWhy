@@ -77,19 +77,26 @@ function resolveVoiceConfig({ lang, locale, mode, voiceMode, role, rate }) {
   }
 
   if (lowerLang === "zh-cn" || lowerLang === "zh_cn") {
+    const isBedtime = effectiveMode === "bedtime";
     return {
       voice: "zh-CN-XiaoxiaoNeural",
       xmlLang: "zh-CN",
-      prosodyRate: effectiveMode === "bedtime" ? "-16%" : "-2%",
+      prosodyRate: isBedtime ? "-16%" : "-2%",
+      prosodyPitch: isBedtime ? "-3%" : "+0%",
+      expressStyle: isBedtime ? "affectionate" : "",
       openAiVoice: "nova",
     };
   }
 
   if (lowerLang === "zh-tw" || lowerLang === "zh_tw" || effectiveMode === "zh" || effectiveMode === "bedtime") {
+    const isBedtime = effectiveMode === "bedtime";
     return {
-      voice: "zh-TW-HsiaoChenNeural",
+      // HsiaoYuNeural is warmer & softer for bedtime stories; HsiaoChenNeural is crisp & clear for Q&A
+      voice: isBedtime ? "zh-TW-HsiaoYuNeural" : "zh-TW-HsiaoChenNeural",
       xmlLang: "zh-TW",
-      prosodyRate: effectiveMode === "bedtime" ? "-16%" : "-2%",
+      prosodyRate: isBedtime ? "-18%" : "-2%",
+      prosodyPitch: isBedtime ? "-4%" : "+0%",
+      expressStyle: "",
       openAiVoice: "nova",
     };
   }
@@ -99,6 +106,8 @@ function resolveVoiceConfig({ lang, locale, mode, voiceMode, role, rate }) {
     voice: mapKaiSpeakRoleToAzureVoice(role || "kai"),
     xmlLang: "en-US",
     prosodyRate: mapKaiSpeakRateToProsody(rate || 160),
+    prosodyPitch: "+0%",
+    expressStyle: "",
     openAiVoice: role === "dad" || role === "grandpa" ? "onyx" : "nova",
   };
 }
@@ -153,7 +162,7 @@ async function handleNeuralTts(request, env, ctx, url) {
     });
   }
 
-  const { voice, xmlLang, prosodyRate, openAiVoice } = resolveVoiceConfig({
+  const { voice, xmlLang, prosodyRate, prosodyPitch = "+0%", expressStyle = "", openAiVoice } = resolveVoiceConfig({
     lang,
     locale,
     mode,
@@ -162,9 +171,9 @@ async function handleNeuralTts(request, env, ctx, url) {
     rate,
   });
 
-  // 1. Cloudflare Edge Cache (fast per-PoP cache, keyed by SHA-256 of voice + xmlLang + rate + text)
+  // 1. Cloudflare Edge Cache (fast per-PoP cache, keyed by SHA-256 of voice + xmlLang + rate + pitch + style + text)
   const cache = caches.default;
-  const hash = await sha256Hex(`${voice}|${xmlLang}|${prosodyRate}|${text}`);
+  const hash = await sha256Hex(`${voice}|${xmlLang}|${prosodyRate}|${prosodyPitch}|${expressStyle}|${text}`);
   const cacheKey = new Request(`https://tts-cache.kaiquest.internal/${hash}.mp3`, {
     method: "GET",
   });
@@ -203,9 +212,11 @@ async function handleNeuralTts(request, env, ctx, url) {
 
   // 2. Primary: Microsoft Azure AI Speech (500,000 chars/month FREE F0 tier)
   if (env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION) {
-    const ssml = `<speak version='1.0' xml:lang='${xmlLang}'><voice xml:lang='${xmlLang}' name='${voice}'><prosody rate='${prosodyRate}'>${escapeXml(
-      text
-    )}</prosody></voice></speak>`;
+    const innerProsody = `<prosody rate='${prosodyRate}' pitch='${prosodyPitch}'>${escapeXml(text)}</prosody>`;
+    const voiceBody = expressStyle
+      ? `<mstts:express-as style='${expressStyle}' styledegree='1.3'>${innerProsody}</mstts:express-as>`
+      : innerProsody;
+    const ssml = `<speak version='1.0' xmlns:mstts='https://www.w3.org/2001/mstts' xml:lang='${xmlLang}'><voice xml:lang='${xmlLang}' name='${voice}'>${voiceBody}</voice></speak>`;
 
     const azureResp = await fetch(
       `https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`,
