@@ -894,46 +894,19 @@ export async function fetchCloudAzureTtsUrl(
  * 2) Fast Cloudflare Azure Neural TTS (~0.3s when Worker secret is configured)
  * 3) Gemini 2.5 Flash Preview Emotional TTS (`Aoede`, 95s timeout, PCM16 24kHz -> WAV)
  */
-export type BedtimeVoiceEngine = 'gemini' | 'azure';
-
+/**
+ * Dedicated studio-quality emotional TTS for Bedtime Radio:
+ * Always uses Google Gemini 2.5 Flash Preview Emotional TTS (`Aoede`, 95s timeout, PCM16 24kHz -> WAV)
+ * for warm, expressive, soothing human-like bedtime storytelling.
+ */
 export async function fetchGeminiBedtimeTtsUrl(
   text: string,
   locale: Locale,
-  engine: BedtimeVoiceEngine = 'gemini',
   timeoutMs = 95000,
 ): Promise<string> {
-  const cacheKey = `bedtime-${engine}|${locale}|${text}`;
+  const cacheKey = `bedtime-gemini|${locale}|${text}`;
   const cached = ttsUrlCache.get(cacheKey);
   if (cached) return cached;
-
-  if (engine === 'azure') {
-    const azureUrl = await fetchCloudAzureTtsUrl(text, locale, 'bedtime', 8000);
-    if (azureUrl) return azureUrl;
-  }
-
-  // On localhost, try local /api/tts if user chose azure/fast mode
-  if (engine === 'azure' && isLocalhostHost()) {
-    const controller = new AbortController();
-    const timer = globalThis.setTimeout(() => controller.abort(), 4500);
-    try {
-      const res = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, locale, voiceMode: 'bedtime' }),
-        signal: controller.signal,
-      });
-      if (res.ok) {
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        ttsUrlCache.set(cacheKey, url);
-        return url;
-      }
-    } catch {
-      // Fall through to Gemini Emotional TTS
-    } finally {
-      globalThis.clearTimeout(timer);
-    }
-  }
 
   // Primary cloud emotional voice: Gemini 2.5 Flash Preview TTS (Aoede)
   const prompt = buildTtsPrompt(text, locale, 'bedtime');
