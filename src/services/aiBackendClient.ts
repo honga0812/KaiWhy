@@ -762,6 +762,37 @@ export function getCachedNeuralTtsUrl(
  * Returns a cached audio/mpeg ObjectURL in ~0.3s when Azure is configured on the Worker,
  * or `null` (and caches `cloudAzureTtsUnavailable = true` for the session) if not yet configured.
  */
+const PERSISTENT_TTS_CACHE_NAME = 'kaiwhy-tts-cache-v1';
+
+async function readPersistentTtsCache(cacheKey: string): Promise<string | null> {
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    const cache = await window.caches.open(PERSISTENT_TTS_CACHE_NAME);
+    const match = await cache.match(`https://tts-local.kaiwhy.internal/${encodeURIComponent(cacheKey)}`);
+    if (!match) return null;
+    const blob = await match.blob();
+    if (blob.size <= 100) return null;
+    const url = URL.createObjectURL(blob);
+    ttsUrlCache.set(cacheKey, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+async function writePersistentTtsCache(cacheKey: string, blob: Blob): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cache = await window.caches.open(PERSISTENT_TTS_CACHE_NAME);
+    await cache.put(
+      `https://tts-local.kaiwhy.internal/${encodeURIComponent(cacheKey)}`,
+      new Response(blob, { headers: { 'Content-Type': blob.type || 'audio/mpeg' } }),
+    );
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
 export async function fetchCloudAzureTtsUrl(
   text: string,
   locale: Locale,
@@ -771,6 +802,10 @@ export async function fetchCloudAzureTtsUrl(
   const cacheKey = `${voiceMode}|${locale}|${text}`;
   const cached = ttsUrlCache.get(cacheKey);
   if (cached) return cached;
+
+  const persistedUrl = await readPersistentTtsCache(cacheKey);
+  if (persistedUrl) return persistedUrl;
+
   if (cloudAzureTtsUnavailable) return null;
 
   const controller = new AbortController();
@@ -788,6 +823,7 @@ export async function fetchCloudAzureTtsUrl(
       if (blob.size > 100) {
         const url = URL.createObjectURL(blob);
         ttsUrlCache.set(cacheKey, url);
+        void writePersistentTtsCache(cacheKey, blob);
         return url;
       }
     }

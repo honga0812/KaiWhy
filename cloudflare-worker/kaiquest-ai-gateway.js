@@ -153,7 +153,7 @@ async function handleNeuralTts(request, env, ctx, url) {
     rate,
   });
 
-  // 1. Cloudflare Edge Cache (30 days, keyed by SHA-256 of voice + xmlLang + rate + text)
+  // 1. Cloudflare Edge Cache (fast per-PoP cache, keyed by SHA-256 of voice + xmlLang + rate + text)
   const cache = caches.default;
   const hash = await sha256Hex(`${voice}|${xmlLang}|${prosodyRate}|${text}`);
   const cacheKey = new Request(`https://tts-cache.kaiquest.internal/${hash}.mp3`, {
@@ -163,9 +163,31 @@ async function handleNeuralTts(request, env, ctx, url) {
   if (cachedResp) {
     const hitHeaders = new Headers(cachedResp.headers);
     Object.entries(CORS_HEADERS).forEach(([k, v]) => hitHeaders.set(k, v));
-    hitHeaders.set("X-KaiQuest-TTS-Cache", "HIT");
+    hitHeaders.set("X-KaiQuest-TTS-Cache", "EDGE-HIT");
     hitHeaders.set("X-KaiQuest-TTS-Voice", voice);
     return new Response(cachedResp.body, { status: 200, headers: hitHeaders });
+  }
+
+  // 1b. Permanent Global R2 Storage (if AUDIO_BUCKET R2 binding is attached in Cloudflare)
+  const r2Key = `tts/${hash}.mp3`;
+  if (env.AUDIO_BUCKET) {
+    try {
+      const r2Obj = await env.AUDIO_BUCKET.get(r2Key);
+      if (r2Obj) {
+        const r2Headers = {
+          ...CORS_HEADERS,
+          "Content-Type": "audio/mpeg",
+          "Cache-Control": "public, max-age=31536000, immutable",
+          "X-KaiQuest-TTS-Cache": "R2-PERMANENT-HIT",
+          "X-KaiQuest-TTS-Voice": voice,
+        };
+        const r2Resp = new Response(r2Obj.body, { status: 200, headers: r2Headers });
+        ctx.waitUntil(cache.put(cacheKey, r2Resp.clone()));
+        return r2Resp;
+      }
+    } catch {
+      // Ignore R2 read error and fall through to TTS generation
+    }
   }
 
   let audioBuffer = null;
@@ -237,13 +259,20 @@ async function handleNeuralTts(request, env, ctx, url) {
   const outHeaders = {
     ...CORS_HEADERS,
     "Content-Type": "audio/mpeg",
-    "Cache-Control": "public, max-age=2592000", // Cache 30 days at Cloudflare Edge
+    "Cache-Control": "public, max-age=31536000, immutable",
     "X-KaiQuest-TTS-Cache": "MISS",
     "X-KaiQuest-TTS-Voice": voice,
   };
 
   const response = new Response(audioBuffer, { status: 200, headers: outHeaders });
   ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  if (env.AUDIO_BUCKET) {
+    ctx.waitUntil(
+      env.AUDIO_BUCKET.put(r2Key, audioBuffer, {
+        httpMetadata: { contentType: "audio/mpeg" },
+      }).catch(() => {})
+    );
+  }
   return response;
 }
 
