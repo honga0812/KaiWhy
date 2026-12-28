@@ -113,7 +113,7 @@ export function App() {
   const nearby = useMemo(() => getNearbyQuestions(8), [getNearbyQuestions]);
 
   const bedtimePlaylist = useMemo(
-    () => getBedtimePlaylist(3, bedtimeSeed),
+    () => getBedtimePlaylist(12, bedtimeSeed),
     [getBedtimePlaylist, bedtimeSeed],
   );
 

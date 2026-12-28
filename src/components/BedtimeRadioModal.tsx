@@ -50,6 +50,12 @@ type StudioState =
 
 const TIMER_OPTIONS = [5, 10, 15] as const;
 
+const STORY_COUNT_BY_MINUTES: Record<number, number> = {
+  5: 4,
+  10: 8,
+  15: 12,
+};
+
 const BGM_TRACKS = [
   { id: 'off', src: '', labelTw: '純人聲', labelCn: '纯人声' },
   { id: 'bgm4', src: './audio/bgm/bgm4.mp3', labelTw: '✨ 星空搖籃曲', labelCn: '✨ 星空摇篮曲' },
@@ -89,7 +95,14 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   const isTw = locale === 'zh-TW';
   const copy = getCopy(locale);
 
-  const episodeCards = useMemo(() => playlist.slice(0, 3), [playlist]);
+  const [timerMinutes, setTimerMinutes] = useState<number>(10);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(10 * 60);
+
+  const targetStoryCount = STORY_COUNT_BY_MINUTES[timerMinutes] ?? 8;
+  const episodeCards = useMemo(
+    () => playlist.slice(0, targetStoryCount),
+    [playlist, targetStoryCount],
+  );
   const playlistKey = useMemo(
     () => episodeCards.map((c) => c.id).join('|'),
     [episodeCards],
@@ -100,8 +113,6 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   const [recordedCount, setRecordedCount] = useState(0);
   const [studioState, setStudioState] = useState<StudioState>('idle');
   const [currentSegIndex, setCurrentSegIndex] = useState(0);
-  const [timerMinutes, setTimerMinutes] = useState<number>(10);
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(10 * 60);
   const [eyeCareMode, setEyeCareMode] = useState(false);
   const [timerFinished, setTimerFinished] = useState(false);
   const [selectedBgmId, setSelectedBgmId] = useState<BgmTrackId>('bgm4');
@@ -111,6 +122,8 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   const playbackSessionRef = useRef(0);
   const nextSegTimeoutRef = useRef<number | null>(null);
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlsRef = useRef<(string | null)[]>([]);
+  const segmentPromisesRef = useRef<Record<number, Promise<string | null>>>({});
 
   const isLoading = studioState === 'scripting' || studioState === 'recording';
   const isPlaying = studioState === 'playing';
@@ -185,9 +198,11 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
     [clearPendingAdvance],
   );
 
-  // Reset cached episode & audio when the 3-card playlist changes
+  // Reset cached episode & audio when the playlist changes
   useEffect(() => {
     stopPlayback('idle');
+    audioUrlsRef.current = [];
+    segmentPromisesRef.current = {};
     setEpisode(null);
     setAudioUrls([]);
     setRecordedCount(0);
@@ -234,15 +249,31 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   const playSegmentAt = useCallback(
     async (
       ep: BedtimeRadioEpisode,
-      urls: (string | null)[],
       segIndex: number,
       sessionId: number,
     ) => {
       if (playbackSessionRef.current !== sessionId) return;
 
-      // Find segIndex or next available recorded segment
+      // Find segIndex or next available recorded segment (awaiting background recording if still in flight)
       let targetIdx = segIndex;
-      while (targetIdx < ep.segments.length && !urls[targetIdx]) {
+      let audioUrl: string | null = null;
+
+      while (targetIdx < ep.segments.length) {
+        if (playbackSessionRef.current !== sessionId) return;
+        const cached = audioUrlsRef.current[targetIdx];
+        if (cached) {
+          audioUrl = cached;
+          break;
+        }
+        const pendingPromise = segmentPromisesRef.current[targetIdx];
+        if (pendingPromise) {
+          const resolved = await pendingPromise;
+          if (playbackSessionRef.current !== sessionId) return;
+          if (resolved) {
+            audioUrl = resolved;
+            break;
+          }
+        }
         targetIdx += 1;
       }
 
@@ -252,7 +283,6 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
         return;
       }
 
-      const audioUrl = urls[targetIdx];
       if (!audioUrl) {
         isPlayingRef.current = false;
         setStudioState('error');
@@ -274,17 +304,13 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
           if (playbackSessionRef.current !== sessionId || !isPlayingRef.current) {
             return;
           }
-          // Advance seamlessly to the next recorded chapter
-          let nextIdx = targetIdx + 1;
-          while (nextIdx < ep.segments.length && !urls[nextIdx]) {
-            nextIdx += 1;
-          }
+          const nextIdx = targetIdx + 1;
           if (nextIdx < ep.segments.length) {
             nextSegTimeoutRef.current = window.setTimeout(() => {
               if (playbackSessionRef.current !== sessionId || !isPlayingRef.current) {
                 return;
               }
-              void playSegmentAt(ep, urls, nextIdx, sessionId);
+              void playSegmentAt(ep, nextIdx, sessionId);
             }, 650);
           } else {
             isPlayingRef.current = false;
@@ -326,22 +352,26 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
         setRemainingSeconds(timerMinutes * 60);
       }
 
-      // If already recorded for this playlist, play immediately with ZERO wait!
-      const hasRecordedAudio =
-        episode !== null && audioUrls.some((u) => typeof u === 'string' && u.length > 0);
-      if (hasRecordedAudio && episode) {
+      // If already recorded or actively recording for this playlist, play immediately!
+      const hasRecordedOrInFlight =
+        episode !== null &&
+        (audioUrlsRef.current.some((u) => typeof u === 'string' && u.length > 0) ||
+          Object.keys(segmentPromisesRef.current).length > 0);
+      if (hasRecordedOrInFlight && episode) {
         const clamped = Math.max(
           0,
           Math.min(targetSegIndex, episode.segments.length - 1),
         );
-        await playSegmentAt(episode, audioUrls, clamped, sessionId);
+        await playSegmentAt(episode, clamped, sessionId);
         return;
       }
 
-      // Phase 1: Write the 5-segment cohesive bedtime radio script
+      // Phase 1: Write continuous multi-segment story script tailored to selected duration
       setStudioState('scripting');
       setRecordedCount(0);
       setAudioUrls([]);
+      audioUrlsRef.current = [];
+      segmentPromisesRef.current = {};
       isPlayingRef.current = true;
 
       let built: BedtimeRadioEpisode;
@@ -364,42 +394,65 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
       setEpisode(built);
       setStudioState('recording');
 
-      // Phase 2: Record all 5 segments with Gemini 2.5 Flash Emotional TTS (or Azure Neural TTS if deployed)
-      // Wait until all 5 segments settle so the full show plays 100% gap-free with ZERO robotic voice!
-      const urls: (string | null)[] = new Array(built.segments.length).fill(null);
-      let completed = 0;
+      // Phase 2: Progressive recording with Google Gemini 2.5 Flash Emotional TTS.
+      // Record targetSegIndex & next segment first so playback starts in ~12s even for 10-15 min shows,
+      // while remaining chapters continue recording smoothly in the background!
+      const totalSegs = built.segments.length;
+      const urls: (string | null)[] = new Array(totalSegs).fill(null);
+      audioUrlsRef.current = urls;
+      setAudioUrls([...urls]);
 
-      await Promise.allSettled(
-        built.segments.map(async (seg, idx) => {
+      const resolvers: Record<number, (val: string | null) => void> = {};
+      const promiseMap: Record<number, Promise<string | null>> = {};
+      for (let i = 0; i < totalSegs; i += 1) {
+        promiseMap[i] = new Promise<string | null>((resolve) => {
+          resolvers[i] = resolve;
+        });
+      }
+      segmentPromisesRef.current = promiseMap;
+
+      const clampedTarget = Math.max(0, Math.min(targetSegIndex, totalSegs - 1));
+      const order: number[] = [];
+      for (let i = clampedTarget; i < totalSegs; i += 1) order.push(i);
+      for (let i = 0; i < clampedTarget; i += 1) order.push(i);
+
+      let completed = 0;
+      let cursor = 0;
+      const concurrency = Math.min(3, totalSegs);
+
+      const worker = async () => {
+        while (cursor < order.length) {
+          if (playbackSessionRef.current !== sessionId) return;
+          const idx = order[cursor];
+          cursor += 1;
+          let url: string | null = null;
           try {
-            const url = await fetchGeminiBedtimeTtsUrl(seg.script, locale);
-            if (playbackSessionRef.current === sessionId && url) {
-              urls[idx] = url;
-            }
+            url = await fetchGeminiBedtimeTtsUrl(built.segments[idx].script, locale);
           } catch {
-            // Keep null; we'll skip failed segment if others succeeded
-          } finally {
-            if (playbackSessionRef.current === sessionId) {
-              completed += 1;
-              setRecordedCount(completed);
-            }
+            url = null;
           }
-        }),
-      );
+          if (playbackSessionRef.current === sessionId) {
+            urls[idx] = url;
+            audioUrlsRef.current[idx] = url;
+            setAudioUrls([...urls]);
+            completed += 1;
+            setRecordedCount(completed);
+          }
+          resolvers[idx]?.(url);
+        }
+      };
+
+      for (let w = 0; w < concurrency; w += 1) {
+        void worker();
+      }
+
+      // Await the first 2 segments before starting playback
+      const leadIndices = order.slice(0, Math.min(2, order.length));
+      await Promise.allSettled(leadIndices.map((idx) => promiseMap[idx]));
 
       if (playbackSessionRef.current !== sessionId) return;
 
-      setAudioUrls(urls);
-
-      const firstValidIdx = urls.findIndex((u) => Boolean(u));
-      if (firstValidIdx === -1) {
-        isPlayingRef.current = false;
-        setStudioState('error');
-        return;
-      }
-
-      const desiredIdx = urls[targetSegIndex] ? targetSegIndex : firstValidIdx;
-      await playSegmentAt(built, urls, desiredIdx, sessionId);
+      await playSegmentAt(built, clampedTarget, sessionId);
     },
     [
       episodeCards,
@@ -407,7 +460,6 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
       remainingSeconds,
       timerMinutes,
       episode,
-      audioUrls,
       playSegmentAt,
       childName,
       ageTier,
@@ -445,11 +497,12 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   const totalChapters = Math.max(1, chapters.length);
   const activeSegment = chapters[currentSegIndex] ?? chapters[0] ?? null;
 
+  const leadTarget = Math.min(2, totalChapters);
   const progressPercent =
     studioState === 'scripting'
       ? 15
       : studioState === 'recording'
-        ? Math.min(100, 25 + Math.round((recordedCount / totalChapters) * 75))
+        ? Math.min(95, 25 + Math.round((Math.min(recordedCount, leadTarget) / leadTarget) * 70))
         : studioState === 'ready_tap' ||
             studioState === 'playing' ||
             studioState === 'paused' ||
@@ -501,7 +554,7 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
       return;
     }
     const sessionId = ++playbackSessionRef.current;
-    void playSegmentAt(episode, audioUrls, currentSegIndex, sessionId);
+    void playSegmentAt(episode, currentSegIndex, sessionId);
   };
 
   const handleSelectChapter = (idx: number) => {
@@ -526,10 +579,21 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
     setTimerMinutes(mins);
     setRemainingSeconds(mins * 60);
     setTimerFinished(false);
+    // If idle/finished/error, immediately reset unstarted show so story count updates in UI
+    if (studioState === 'idle' || studioState === 'finished' || studioState === 'error') {
+      audioUrlsRef.current = [];
+      segmentPromisesRef.current = {};
+      setEpisode(null);
+      setAudioUrls([]);
+      setRecordedCount(0);
+      setCurrentSegIndex(0);
+    }
   };
 
   const handleRefresh = () => {
     stopPlayback('idle');
+    audioUrlsRef.current = [];
+    segmentPromisesRef.current = {};
     setEpisode(null);
     setAudioUrls([]);
     setRecordedCount(0);
@@ -546,11 +610,11 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
   const statusHeadline =
     studioState === 'scripting'
       ? isTw
-        ? `✍️ 晚安主播正在為 ${childName} 編寫今晚 5 段專屬廣播稿...`
-        : `✍️ 晚安主播正在为 ${childName} 编写今晚 5 段专属广播稿...`
+        ? `✍️ 晚安主播正在為 ${childName} 編寫今晚 ${totalChapters} 段專屬廣播稿...`
+        : `✍️ 晚安主播正在为 ${childName} 编写今晚 ${totalChapters} 段专属广播稿...`
       : isTw
-        ? `🎙️ Google 情感主播錄製中...（已完成 ${recordedCount} / ${totalChapters} 段）`
-        : `🎙️ Google 情感主播录制中...（已完成 ${recordedCount} / ${totalChapters} 段）`;
+        ? `🎙️ Google 情感主播錄製中...（前導 ${Math.min(recordedCount, leadTarget)} / ${leadTarget} 段 · 共 ${totalChapters} 段）`
+        : `🎙️ Google 情感主播录制中...（前导 ${Math.min(recordedCount, leadTarget)} / ${leadTarget} 段 · 共 ${totalChapters} 段）`;
 
   return (
     <div
@@ -1002,18 +1066,22 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
               <div className="grid grid-cols-3 gap-2">
                 {TIMER_OPTIONS.map((mins) => {
                   const active = timerMinutes === mins;
+                  const countForMins = STORY_COUNT_BY_MINUTES[mins] ?? 8;
                   return (
                     <button
                       key={mins}
                       type="button"
                       onClick={() => handleTimerSelect(mins)}
-                      className={`min-h-[44px] rounded-xl text-sm font-extrabold transition cursor-pointer ${
+                      className={`min-h-[48px] rounded-xl px-1.5 py-1 text-sm font-extrabold transition cursor-pointer flex flex-col items-center justify-center leading-tight ${
                         active
                           ? 'bg-[#FDE68A] text-[#1E1B4B] shadow-sm'
                           : 'bg-white/10 text-[#E0DEFA] hover:bg-white/20'
                       }`}
                     >
-                      {mins} {copy.radioMinutes}
+                      <span>{mins} {copy.radioMinutes}</span>
+                      <span className={`text-[10px] font-bold ${active ? 'text-[#312E81]' : 'text-[#C7C3F0]'}`}>
+                        {countForMins} {isTw ? '則故事' : '则故事'}
+                      </span>
                     </button>
                   );
                 })}

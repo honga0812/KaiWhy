@@ -587,7 +587,8 @@ function buildFallbackBedtimeEpisode(params: {
 }): BedtimeRadioEpisode {
   const { cards, childName, ageTier, locale } = params;
   const isTW = locale === 'zh-TW';
-  const safeCards = cards.slice(0, 3);
+  const safeCards = cards.slice(0, 12);
+  const count = safeCards.length;
   const name = childName || (isTW ? '小寶貝' : '小宝贝');
 
   const q = (idx: number) =>
@@ -595,8 +596,7 @@ function buildFallbackBedtimeEpisode(params: {
   const a = (idx: number) => {
     const card = safeCards[idx];
     if (!card) return '';
-    const full = card.tiers[ageTier]?.answerZh[locale] ?? card.tiers['3-5'].answerZh[locale];
-    return full.length > 88 ? `${full.slice(0, 86)}……` : full;
+    return card.tiers[ageTier]?.answerZh[locale] ?? card.tiers['3-5'].answerZh[locale];
   };
 
   const segments: BedtimeSegment[] = [
@@ -605,22 +605,22 @@ function buildFallbackBedtimeEpisode(params: {
       kind: 'intro',
       label: isTW ? '🌙 晚安開場' : '🌙 晚安开场',
       script: isTW
-        ? `哈囉 ${name}，鑽進軟綿綿的被窩了嗎？今晚晚安電台要帶你輕輕聽三個有趣的小秘密喔！`
-        : `哈啰 ${name}，钻进软绵绵的被窝了吗？今晚晚安电台要带你轻轻听三个有趣的小秘密哦！`,
+        ? `哈囉 ${name}，鑽進軟綿綿的被窩了嗎？今晚的晚安電台要陪你一起聽 ${count} 個有趣的小秘密喔，閉上眼睛放鬆吧！`
+        : `哈啰 ${name}，钻进软绵绵的被窝了吗？今晚的晚安电台要陪你一起听 ${count} 个有趣的小秘密哦，闭上眼睛放松吧！`,
     },
     ...safeCards.map((card, idx): BedtimeSegment => {
       const bridge =
         idx === 0
           ? isTW
-            ? `第一個小秘密是：${q(0)}`
-            : `第一个小秘密是：${q(0)}`
-          : idx === 1
+            ? `第一個小秘密是：${q(0)}。`
+            : `第一个小秘密是：${q(0)}。`
+          : idx === safeCards.length - 1
             ? isTW
-              ? `說到剛剛的小秘密，你一定也好奇：${q(1)}`
-              : `说到刚刚的小秘密，你一定也好奇：${q(1)}`
+              ? `今晚最後一個睡前小發現是：${q(idx)}。`
+              : `今晚最后一个睡前小发现是：${q(idx)}。`
             : isTW
-              ? `最後一個睡前小發現是：${q(2)}`
-              : `最后一个睡前小发现是：${q(2)}`;
+              ? `接下來我們來聽聽第 ${idx + 1} 個問題：${q(idx)}。`
+              : `接下来我们来听听第 ${idx + 1} 个问题：${q(idx)}。`;
       return {
         id: `seg-story-${idx + 1}`,
         kind: 'story',
@@ -634,8 +634,8 @@ function buildFallbackBedtimeEpisode(params: {
       kind: 'outro',
       label: isTW ? '✨ 晚安道別' : '✨ 晚安道别',
       script: isTW
-        ? `今晚的故事就說到這裡囉，${name}，閉上眼睛帶著好奇心星星甜甜入睡吧，晚安！`
-        : `今晚的故事就说到这里啦，${name}，闭上眼睛带着好奇心星星甜甜入睡吧，晚安！`,
+        ? `今晚的 ${count} 個小秘密就說到這裡囉，${name}，帶著滿滿的好奇心星星甜甜入睡吧，晚安！`
+        : `今晚的 ${count} 个小秘密就说到这里啦，${name}，带着满满的好奇心星星甜甜入睡吧，晚安！`,
     },
   ];
 
@@ -652,11 +652,13 @@ export async function generateBedtimeRadioShow(params: {
   ageTier: AgeTier;
   locale: Locale;
 }): Promise<BedtimeRadioEpisode> {
-  const safeCards = params.cards.slice(0, 3);
+  const safeCards = params.cards.slice(0, 12);
   if (safeCards.length === 0) {
     return buildFallbackBedtimeEpisode(params);
   }
 
+  const count = safeCards.length;
+  const totalSegments = count + 2;
   const isTW = params.locale === 'zh-TW';
   const name = params.childName || (isTW ? '小寶貝' : '小宝贝');
 
@@ -670,17 +672,15 @@ export async function generateBedtimeRadioShow(params: {
 
   const systemPrompt = isTW
     ? `你是 KaiWhy 最溫柔、聲音像月光一樣療癒的「睡前十萬個為什麼」廣播電台女主播。
-請將 3 個小朋友的好奇問題，編織成一集自然流暢、有起承轉合的睡前廣播節目（絕對不要像念百科條目一樣生硬列點，而是用聊天說故事的語氣把 3 個問題自然串起來！）。
+請將這 ${count} 個小朋友的好奇問題，編織成一集內容充實、自然流暢、有起承轉合的睡前廣播節目（絕對不要像念百科條目一樣生硬列點，而是用溫柔聊天說故事的語氣把 ${count} 個問題自然串起來！）。
 
 嚴格要求（繁體中文台灣用語，純 JSON 輸出）：
-1. episodeTitle：8–16 字溫馨節目名稱（例如「星光下的動物小秘密」）。
+1. episodeTitle：8–16 字溫馨節目名稱（例如「星光下的自然與動物小秘密」）。
 2. themeLabel：4–8 字今晚主題標籤。
-3. segments 必須剛好 5 段（依序為 intro → story1 → story2 → story3 → outro）：
-   - 第 1 段 (kind: "intro")：親切叫出「${name}」，問問有沒有蓋好暖暖的小被子，輕輕預告今晚的 3 個奇妙小發現。字數嚴格控制在 35–55 字（讓開播語音 2 秒極速出來）。
-   - 第 2 段 (kind: "story", cardId 為第 1 題 id)：用溫柔說故事口吻講解第 1 題的真實科學小秘密，60–85 字。
-   - 第 3 段 (kind: "story", cardId 為第 2 題 id)：必須有自然的口語銜接（例如「說到剛剛的……其實……」），順暢過渡並講解第 2 題，65–90 字。
-   - 第 4 段 (kind: "story", cardId 為第 3 題 id)：自然銜接第 2 題與第 3 題並溫柔講解第 3 題，65–90 字。
-   - 第 5 段 (kind: "outro")：輕柔收尾，向「${name}」道晚安祝好夢，35–50 字。
+3. segments 必須剛好 ${totalSegments} 段（依序為 1 段 intro → ${count} 段 story → 1 段 outro）：
+   - 第 1 段 (kind: "intro")：親切叫出「${name}」，問問有沒有蓋好暖暖的小被子，輕輕預告今晚的 ${count} 個奇妙小發現。字數 40–60 字。
+   - 中間 ${count} 段 (kind: "story", id 依序為 "seg-story-1" ... "seg-story-${count}", cardId 對應每題 id)：用溫柔說故事口吻自然銜接上一題（例如「說到剛剛的……其實……」），並講解該題的真實科學小秘密與生活對比，每段充實講到 110–145 字，讓節目有足夠的陪伴時長！
+   - 最後一段 (kind: "outro")：輕柔收尾，向「${name}」道晚安祝好夢，40–55 字。
 
 輸出格式：
 {
@@ -689,23 +689,20 @@ export async function generateBedtimeRadioShow(params: {
   "segments": [
     { "id": "seg-intro", "kind": "intro", "label": "🌙 晚安開場", "script": "..." },
     { "id": "seg-story-1", "kind": "story", "cardId": "...", "label": "短標題", "script": "..." },
-    { "id": "seg-story-2", "kind": "story", "cardId": "...", "label": "短標題", "script": "..." },
-    { "id": "seg-story-3", "kind": "story", "cardId": "...", "label": "短標題", "script": "..." },
+    ...
     { "id": "seg-outro", "kind": "outro", "label": "✨ 晚安道別", "script": "..." }
   ]
 }`
     : `你是 KaiWhy 最温柔、声音像月光一样疗愈的“睡前十万个为什么”广播电台女主播。
-请将 3 个小朋友的好奇问题，编织成一集自然流畅、有起承转合的睡前广播节目（绝对不要像念百科条目一样生硬列点，而是用聊天讲故事的语气把 3 个问题自然串起来！）。
+请将这 ${count} 个小朋友的好奇问题，编织成一集内容充实、自然流畅、有起承转合的睡前广播节目（绝对不要像念百科条目一样生硬列点，而是用温柔聊天讲故事的语气把 ${count} 个问题自然串起来！）。
 
 严格要求（简体中文，纯 JSON 输出）：
-1. episodeTitle：8–16 字温馨节目名称（例如“星光下的动物小秘密”）。
+1. episodeTitle：8–16 字温馨节目名称（例如“星光下的自然与动物小秘密”）。
 2. themeLabel：4–8 字今晚主题标签。
-3. segments 必须刚好 5 段（依序为 intro → story1 → story2 → story3 → outro）：
-   - 第 1 段 (kind: "intro")：亲切叫出“${name}”，问问有没有盖好暖暖的小被子，轻轻预告今晚的 3 个奇妙小发现。字数严格控制在 35–55 字（让开播语音 2 秒极速出来）。
-   - 第 2 段 (kind: "story", cardId 为第 1 题 id)：用温柔讲故事口吻讲解第 1 题的真实科学小秘密，60–85 字。
-   - 第 3 段 (kind: "story", cardId 为第 2 题 id)：必须有自然的口语衔接（例如“说到刚刚的……其实……”），顺畅过渡并讲解第 2 题，65–90 字。
-   - 第 4 段 (kind: "story", cardId 为第 3 题 id)：自然衔接第 2 题与第 3 题并温柔讲解第 3 题，65–90 字。
-   - 第 5 段 (kind: "outro")：轻柔收尾，向“${name}”道晚安祝好梦，35–50 字。
+3. segments 必须刚好 ${totalSegments} 段（依序为 1 段 intro → ${count} 段 story → 1 段 outro）：
+   - 第 1 段 (kind: "intro")：亲切叫出“${name}”，问问有没有盖好暖暖的小被子，轻轻预告今晚的 ${count} 个奇妙小发现。字数 40–60 字。
+   - 中间 ${count} 段 (kind: "story", id 依序为 "seg-story-1" ... "seg-story-${count}", cardId 对应每题 id)：用温柔讲故事口吻自然衔接上一题（例如“说到刚刚的……其实……”），并讲解该题的真实科学小秘密与生活对比，每段充实讲到 110–145 字，让节目有足够的陪伴时长！
+   - 最后一段 (kind: "outro")：轻柔收尾，向“${name}”道晚安祝好梦，40–55 字。
 
 输出格式：
 {
@@ -714,8 +711,7 @@ export async function generateBedtimeRadioShow(params: {
   "segments": [
     { "id": "seg-intro", "kind": "intro", "label": "🌙 晚安开场", "script": "..." },
     { "id": "seg-story-1", "kind": "story", "cardId": "...", "label": "短标题", "script": "..." },
-    { "id": "seg-story-2", "kind": "story", "cardId": "...", "label": "短标题", "script": "..." },
-    { "id": "seg-story-3", "kind": "story", "cardId": "...", "label": "短标题", "script": "..." },
+    ...
     { "id": "seg-outro", "kind": "outro", "label": "✨ 晚安道别", "script": "..." }
   ]
 }`;
