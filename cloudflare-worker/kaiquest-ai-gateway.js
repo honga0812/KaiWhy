@@ -8,10 +8,19 @@
  *   3. AZURE_SPEECH_REGION : e.g. "eastasia" or "eastus" (matches your Azure Speech resource)
  *   4. OPENAI_API_KEY      : (Optional fallback) OpenAI API Key for gpt-4o-mini-tts / tts-1
  *
+ * Optional Cloudflare Bindings (Workers -> Settings -> Bindings):
+ *   - AUDIO_BUCKET (R2 Bucket, optional): Permanent global MP3 audio cache
+ *   - KAIWHY_COMMUNITY (Workers KV Namespace, optional, FREE & NO credit card):
+ *       Cross-device shared community Q&A cards + generated storybook images for KaiWhy
+ *
  * Routes:
  *   - GET  /?action=tts&text=Hello&role=kai&rate=160                       (KaiSpeak compatible)
  *   - GET  /?action=tts&text=...&lang=zh-TW|zh-CN|en-US&mode=zh|en|bedtime (KaiWhy GET)
  *   - POST /?action=tts  { text, locale, voiceMode, role?, rate? }         (KaiWhy POST - long stories)
+ *   - GET  /?action=community-list                                         (List shared community Q&As)
+ *   - POST /?action=community-add                                          (Publish new community Q&A + image)
+ *   - GET  /?action=community-image&id=...                                 (Serve stored community image)
+ *   - POST /?action=community-delete                                       (Delete First-Discoverer Q&A)
  *   - POST /?model=gemini-3.5-flash-lite                                   (Gemini AI Proxy)
  */
 
@@ -276,6 +285,160 @@ async function handleNeuralTts(request, env, ctx, url) {
   return response;
 }
 
+async function handleCommunityList(env) {
+  if (!env.KAIWHY_COMMUNITY) {
+    return new Response(
+      JSON.stringify({ ok: true, configured: false, cards: [], totalSharedCount: 0 }),
+      { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+    );
+  }
+  try {
+    const raw = await env.KAIWHY_COMMUNITY.get("community:cards", "json");
+    const cards = Array.isArray(raw) ? raw : [];
+    return new Response(
+      JSON.stringify({ ok: true, configured: true, cards, totalSharedCount: cards.length }),
+      {
+        status: 200,
+        headers: {
+          ...CORS_HEADERS,
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        },
+      }
+    );
+  } catch (err) {
+    return new Response(
+      JSON.stringify({ ok: false, configured: true, error: String(err), cards: [] }),
+      { status: 500, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+    );
+  }
+}
+
+async function handleCommunityAdd(request, env, url) {
+  if (!env.KAIWHY_COMMUNITY) {
+    return new Response(
+      JSON.stringify({ ok: false, configured: false, error: "KAIWHY_COMMUNITY KV not bound" }),
+      { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+    );
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return new Response(JSON.stringify({ ok: false, error: "Invalid JSON" }), {
+      status: 400,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+  const card = body && body.card;
+  if (!card || !card.id || !card.questionZh) {
+    return new Response(JSON.stringify({ ok: false, error: "Missing card payload" }), {
+      status: 400,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+
+  const storedCard = { ...card };
+  if (typeof storedCard.imageUrl === "string" && storedCard.imageUrl.startsWith("data:image/")) {
+    const commaIdx = storedCard.imageUrl.indexOf(",");
+    if (commaIdx !== -1) {
+      const header = storedCard.imageUrl.slice(5, commaIdx);
+      const mimeType = header.split(";")[0] || "image/png";
+      const base64Data = storedCard.imageUrl.slice(commaIdx + 1);
+      await env.KAIWHY_COMMUNITY.put(
+        `img:${storedCard.id}`,
+        JSON.stringify({ mimeType, data: base64Data })
+      );
+      storedCard.imageUrl = `${url.origin}/?action=community-image&id=${encodeURIComponent(
+        storedCard.id
+      )}`;
+    }
+  }
+
+  const raw = await env.KAIWHY_COMMUNITY.get("community:cards", "json");
+  const existing = Array.isArray(raw) ? raw : [];
+  const idx = existing.findIndex((c) => c && c.id === storedCard.id);
+  if (idx >= 0) {
+    existing[idx] = storedCard;
+  } else {
+    existing.unshift(storedCard);
+  }
+  const trimmed = existing.slice(0, 5000);
+  await env.KAIWHY_COMMUNITY.put("community:cards", JSON.stringify(trimmed));
+
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      configured: true,
+      card: storedCard,
+      totalSharedCount: trimmed.length,
+    }),
+    { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+  );
+}
+
+async function handleCommunityImage(env, url) {
+  if (!env.KAIWHY_COMMUNITY) {
+    return new Response("Not configured", { status: 404, headers: CORS_HEADERS });
+  }
+  const id = (url.searchParams.get("id") || "").trim();
+  if (!id) {
+    return new Response("Missing id", { status: 400, headers: CORS_HEADERS });
+  }
+  const imgObj = await env.KAIWHY_COMMUNITY.get(`img:${id}`, "json");
+  if (!imgObj || !imgObj.data) {
+    return new Response("Image not found", { status: 404, headers: CORS_HEADERS });
+  }
+  const binStr = atob(imgObj.data);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i += 1) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return new Response(bytes.buffer, {
+    status: 200,
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": imgObj.mimeType || "image/png",
+      "Cache-Control": "public, max-age=31536000, immutable",
+    },
+  });
+}
+
+async function handleCommunityDelete(request, env) {
+  if (!env.KAIWHY_COMMUNITY) {
+    return new Response(JSON.stringify({ ok: false, configured: false }), {
+      status: 200,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return new Response(JSON.stringify({ ok: false, error: "Invalid JSON" }), {
+      status: 400,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+  const id = String((body && body.id) || "").trim();
+  if (!id) {
+    return new Response(JSON.stringify({ ok: false, error: "Missing id" }), {
+      status: 400,
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+    });
+  }
+  const raw = await env.KAIWHY_COMMUNITY.get("community:cards", "json");
+  const existing = Array.isArray(raw) ? raw : [];
+  const next = existing.filter((c) => c && c.id !== id);
+  await env.KAIWHY_COMMUNITY.put("community:cards", JSON.stringify(next));
+  await env.KAIWHY_COMMUNITY.delete(`img:${id}`).catch(() => {});
+
+  return new Response(
+    JSON.stringify({ ok: true, configured: true, totalSharedCount: next.length }),
+    { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+  );
+}
+
 export default {
   async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") {
@@ -284,6 +447,20 @@ export default {
 
     const url = new URL(request.url);
     const action = url.searchParams.get("action") || "";
+
+    // Shared Community Encyclopedia Routes (Workers KV, cross-device sync)
+    if (action === "community-list") {
+      return handleCommunityList(env);
+    }
+    if (action === "community-add" && request.method === "POST") {
+      return handleCommunityAdd(request, env, url);
+    }
+    if (action === "community-image") {
+      return handleCommunityImage(env, url);
+    }
+    if (action === "community-delete" && request.method === "POST") {
+      return handleCommunityDelete(request, env);
+    }
 
     // Multilingual Neural TTS Route (GET or POST)
     if (action === "tts" || url.pathname.endsWith("/tts")) {
@@ -316,6 +493,7 @@ export default {
         status: "ok",
         service: "KaiQuest Unified AI & Multilingual Neural TTS Gateway",
         ttsConfigured: Boolean((env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION) || env.OPENAI_API_KEY),
+        communityConfigured: Boolean(env.KAIWHY_COMMUNITY),
       }),
       {
         headers: { ...CORS_HEADERS, "Content-Type": "application/json" },

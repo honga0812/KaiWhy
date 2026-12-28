@@ -8,6 +8,58 @@ import type {
   UserProfile,
 } from '../types/kaiwhy';
 
+import type { QuestionCard } from '../types/kaiwhy';
+
+export interface CommunityListResponse {
+  ok: boolean;
+  configured: boolean;
+  cards: QuestionCard[];
+}
+
+export async function fetchCommunityCards(): Promise<CommunityListResponse> {
+  try {
+    const res = await fetch(`${CLOUD_GATEWAY_URL}?action=community-list`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return { ok: false, configured: false, cards: [] };
+    const data = (await res.json()) as CommunityListResponse;
+    return {
+      ok: Boolean(data.ok),
+      configured: Boolean(data.configured),
+      cards: Array.isArray(data.cards) ? data.cards : [],
+    };
+  } catch {
+    return { ok: false, configured: false, cards: [] };
+  }
+}
+
+export async function publishCommunityCard(card: QuestionCard): Promise<QuestionCard | null> {
+  try {
+    const res = await fetch(`${CLOUD_GATEWAY_URL}?action=community-add`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ card }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; card?: QuestionCard };
+    return data.ok && data.card ? data.card : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteCommunityCard(id: string): Promise<void> {
+  try {
+    await fetch(`${CLOUD_GATEWAY_URL}?action=community-delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+  } catch {
+    // Ignore network error
+  }
+}
+
 export const CLOUD_GATEWAY_URL = 'https://kaispeak-ai-gateway.honga-ggai.workers.dev/';
 
 const TEXT_MODEL = 'gemini-3.5-flash-lite';

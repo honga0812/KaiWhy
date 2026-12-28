@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SEED_QUESTIONS } from '../data/seedQuestions';
 import {
+  deleteCommunityCard,
+  fetchCommunityCards,
   fetchRealAiAnswer,
   generateRealStorybookImage,
+  publishCommunityCard,
 } from '../services/aiBackendClient';
 import {
   generateIllustrationAsync,
@@ -424,6 +427,23 @@ export function useKaiWhyStore() {
     return missingSeeds.length > 0 ? [...merged, ...missingSeeds] : merged;
   });
 
+  // Sync shared community cards from Cloudflare KV on mount so every device sees the live total!
+  useEffect(() => {
+    let cancelled = false;
+    void fetchCommunityCards().then((res) => {
+      if (cancelled || !res.ok || !res.configured || res.cards.length === 0) return;
+      setQuestions((prev) => {
+        const existingIds = new Set(prev.map((q) => q.id));
+        const newFromCloud = res.cards.filter((c) => c && c.id && !existingIds.has(c.id));
+        if (newFromCloud.length === 0) return prev;
+        return [...newFromCloud, ...prev];
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const [friends, setFriends] = useState<Friend[]>(() =>
     loadJson<Friend[]>(STORAGE_KEYS.friends, createInitialFriends),
   );
@@ -834,6 +854,7 @@ export function useKaiWhyStore() {
 
   const deleteCard = useCallback(
     (questionId: string) => {
+      const target = questions.find((q) => q.id === questionId);
       updateActiveChild((c) => ({
         ...c,
         records: c.records.filter((r) => r.questionId !== questionId),
@@ -841,9 +862,12 @@ export function useKaiWhyStore() {
       setQuestions((prev) =>
         prev.filter((q) => !(q.id === questionId && q.isFirstDiscoverer)),
       );
+      if (target?.isFirstDiscoverer) {
+        void deleteCommunityCard(questionId);
+      }
       setLastInteractedCardId((prev) => (prev === questionId ? null : prev));
     },
-    [updateActiveChild],
+    [questions, updateActiveChild],
   );
 
   const askQuestion = useCallback(
@@ -916,6 +940,8 @@ export function useKaiWhyStore() {
         if (!result.matched) {
           setQuestions((prev) => [result.card, ...prev]);
           const cardRef = result.card;
+          // Publish text card immediately to shared Cloudflare KV community pool
+          void publishCommunityCard(cardRef);
           void generateRealStorybookImage({
             question: cardRef.questionZh['zh-TW'],
             questionEn: cardRef.questionEn,
@@ -924,6 +950,12 @@ export function useKaiWhyStore() {
           }).then((imageUrl) => {
             if (imageUrl) {
               attachGeneratedImageUrl(cardRef.id, imageUrl);
+              // Re-sync with generated illustration so all other devices see the real picture!
+              void publishCommunityCard({ ...cardRef, imageUrl }).then((synced) => {
+                if (synced?.imageUrl) {
+                  attachGeneratedImageUrl(cardRef.id, synced.imageUrl);
+                }
+              });
             } else {
               void generateIllustrationAsync(cardRef, 800).then((svg) => {
                 attachGeneratedSvg(cardRef.id, svg);
