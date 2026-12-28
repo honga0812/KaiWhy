@@ -853,8 +853,8 @@ export async function fetchGeminiBedtimeTtsUrl(
   const cached = ttsUrlCache.get(cacheKey);
   if (cached) return cached;
 
-  // Try fast Cloudflare Azure Neural TTS first (~0.3s if deployed)
-  const azureUrl = await fetchCloudAzureTtsUrl(text, locale, 'bedtime', 3500);
+  // Try fast Cloudflare Azure Neural TTS first (~0.3-1.5s, 8s cap so it never falls back prematurely)
+  const azureUrl = await fetchCloudAzureTtsUrl(text, locale, 'bedtime', 8000);
   if (azureUrl) return azureUrl;
 
   // On localhost, try local /api/tts before waiting on Gemini preview TTS

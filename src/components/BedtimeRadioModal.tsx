@@ -482,8 +482,8 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
         ? `✍️ 晚安主播正在為 ${childName} 編寫今晚 5 段專屬廣播稿...`
         : `✍️ 晚安主播正在为 ${childName} 编写今晚 5 段专属广播稿...`
       : isTw
-        ? `🎙️ Gemini 2.5 Flash 擬真情感語音錄製中...（已完成 ${recordedCount} / ${totalChapters} 段）`
-        : `🎙️ Gemini 2.5 Flash 拟真情感语音录制中...（已完成 ${recordedCount} / ${totalChapters} 段）`;
+        ? `🎙️ 溫柔晚安主播錄製中...（已完成 ${recordedCount} / ${totalChapters} 段）`
+        : `🎙️ 温柔晚安主播录制中...（已完成 ${recordedCount} / ${totalChapters} 段）`;
 
   return (
     <div
@@ -692,8 +692,8 @@ export const BedtimeRadioModal: React.FC<BedtimeRadioModalProps> = ({
 
                   <p className="mx-auto mt-3.5 max-w-md text-xs font-medium leading-relaxed text-[#D6D3FF] sm:text-sm">
                     {isTw
-                      ? '為了帶來最自然溫柔的真人級說故事聲音，首次錄製需要約 30–60 秒，錄好後就會流暢開播喔 🌙'
-                      : '为了带来最自然温柔的真人级讲故事声音，首次录制需要约 30–60 秒，录好后就会流畅开播哦 🌙'}
+                      ? '馬上就好！正在準備清晰溫柔的真人級說故事聲音，錄好後就會流暢開播喔 🌙'
+                      : '马上就好！正在准备清晰温柔的真人级讲故事声音，录好后就会流畅开播哦 🌙'}
                   </p>
 
                   <button
