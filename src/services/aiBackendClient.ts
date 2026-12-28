@@ -8,8 +8,6 @@ import type {
   UserProfile,
 } from '../types/kaiwhy';
 
-import type { QuestionCard } from '../types/kaiwhy';
-
 export interface CommunityListResponse {
   ok: boolean;
   configured: boolean;
