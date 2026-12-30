@@ -30,6 +30,7 @@ export function App() {
     addChildProfile,
     updateChildProfile,
     communityTotalQuestions,
+    aiIllustratedCount,
     questions,
     friends,
     challenges,
@@ -329,6 +330,7 @@ export function App() {
           dailyQuizCard={dailyQuizCard}
           nearby={nearby}
           totalQuestions={communityTotalQuestions}
+          aiIllustratedCount={aiIllustratedCount}
           collectedCount={collectedCards.length}
           masteredCount={masteredCount}
           collectedIds={collectedIds}

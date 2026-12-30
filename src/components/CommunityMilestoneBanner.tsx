@@ -5,13 +5,14 @@ import type { Locale } from '../types/kaiwhy';
 
 export interface CommunityMilestoneBannerProps {
   totalQuestions: number;
+  aiIllustratedCount?: number;
   locale: Locale;
   compact?: boolean;
 }
 
 export const CommunityMilestoneBanner: React.FC<
   CommunityMilestoneBannerProps
-> = ({ totalQuestions, locale, compact = false }) => {
+> = ({ totalQuestions, aiIllustratedCount = 0, locale, compact = false }) => {
   const isTw = locale === 'zh-TW';
 
   const { nextMilestone, prevTarget, progressPercent, remaining, finalTarget } =
@@ -94,17 +95,34 @@ export const CommunityMilestoneBanner: React.FC<
         </div>
 
         {/* Live Counter Pill */}
-        <div className="inline-flex items-center gap-2 self-start sm:self-auto rounded-2xl border-2 border-[#FFE08A] bg-white px-4 py-2 shadow-sm">
-          <Trophy className="h-5 w-5 text-[#D98A00]" />
-          <div className="leading-tight">
-            <div className="text-[11px] font-extrabold text-[#526277]">
-              {isTw ? '已共同點亮' : '已共同点亮'}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <div className="inline-flex items-center gap-2 rounded-2xl border-2 border-[#FFE08A] bg-white px-4 py-2 shadow-sm">
+            <Trophy className="h-5 w-5 text-[#D98A00]" />
+            <div className="leading-tight">
+              <div className="text-[11px] font-extrabold text-[#526277]">
+                {isTw ? '已共同點亮' : '已共同点亮'}
+              </div>
+              <div className="text-lg font-black text-[#0284C7]">
+                {totalQuestions.toLocaleString('en-US')}{' '}
+                <span className="text-xs font-extrabold text-[#1E293B]">
+                  {isTw ? '題' : '题'}
+                </span>
+              </div>
             </div>
-            <div className="text-lg font-black text-[#0284C7]">
-              {totalQuestions.toLocaleString('en-US')}{' '}
-              <span className="text-xs font-extrabold text-[#1E293B]">
-                {isTw ? '題' : '题'}
-              </span>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5 rounded-2xl border-2 border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 shadow-sm">
+            <span className="text-base leading-none">🎨</span>
+            <div className="leading-tight">
+              <div className="text-[10px] font-extrabold text-[#92400E]">
+                {isTw ? 'AI 典藏插畫共創' : 'AI 典藏插画共创'}
+              </div>
+              <div className="text-sm font-black text-[#B45309]">
+                {aiIllustratedCount.toLocaleString('en-US')}{' '}
+                <span className="text-[11px] font-bold text-[#92400E]">
+                  / 100,000
+                </span>
+              </div>
             </div>
           </div>
         </div>

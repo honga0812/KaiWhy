@@ -73,6 +73,8 @@ export interface ChildAccount {
   friendCode: string;
   stars: number;
   magicArtCards: number;
+  lastMagicResetDate?: string;
+  magicGrantedTier?: 'free' | 'pro';
   dailyAskedCount: number;
   dailyQuizCount: number;
   lastActiveDate: string;

@@ -220,9 +220,9 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
     },
     {
       icon: BookHeart,
-      feature: isTw ? '專屬 AI 繪本圖卡與圖鑑' : '专属 AI 绘本图卡与图鉴',
-      free: isTw ? '回顧最近 30 張圖卡' : '回顾最近 30 张图卡',
-      pro: isTw ? '無限永久收藏 + PDF 紀念繪本' : '无限永久收藏 + PDF 纪念绘本',
+      feature: isTw ? '魔法神圖卡（AI 典藏插畫）' : '魔法神图卡（AI 典藏插画）',
+      free: isTw ? '每日免費領 2 張' : '每日免费领 2 张',
+      pro: isTw ? '每日領 20 張 + 全網共創圖鑑 + 相簿下載' : '每日领 20 张 + 全网共创图鉴 + 相册下载',
     },
     {
       icon: Users,
@@ -363,8 +363,8 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
           </div>
           <span className="text-xs font-bold text-[#169C8F]">
             {isTw
-              ? '每日 5 次 AI 提問 · 全站圖鑑免費瀏覽 · 無廣告無追蹤'
-              : '每日 5 次 AI 提问 · 全站图鉴免费浏览 · 无广告无追踪'}
+              ? '每日 5 次 AI 提問 · 每日 2 張魔法神圖卡 · 全站圖鑑免費瀏覽'
+              : '每日 5 次 AI 提问 · 每日 2 张魔法神图卡 · 全站图鉴免费浏览'}
           </span>
         </div>
 

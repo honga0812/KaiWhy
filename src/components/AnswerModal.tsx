@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   BookMarked,
+  Check,
   Crown,
+  Download,
   MessageCircleHeart,
   Paintbrush,
   Send,
@@ -67,6 +69,7 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
   const [justFlipped, setJustFlipped] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isRedeemingArt, setIsRedeemingArt] = useState(false);
+  const [downloadStatus, setDownloadStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [showQuizFriends, setShowQuizFriends] = useState(false);
   const [sentFriendIds, setSentFriendIds] = useState<string[]>([]);
 
@@ -90,7 +93,74 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
     if ((liveCard?.imageUrl || liveCard?.customSvg) && askResult && !askResult.matched) {
       setJustFlipped(true);
       const timer = window.setTimeout(() => setJustFlipped(false), 900);
-      return () => window.clearTimeout(timer);
+      const handleDownloadCardArt = async () => {
+    if (!artUrl || !liveCard || downloadStatus === 'saving') return;
+    setDownloadStatus('saving');
+    try {
+      let blob: Blob;
+      if (artUrl.startsWith('data:image/svg+xml')) {
+        // Rasterize SVG card to crisp PNG so iOS/Android Photos accepts it natively
+        blob = await new Promise<Blob>((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1200;
+            canvas.height = 900;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Canvas unavailable'));
+              return;
+            }
+            ctx.fillStyle = '#FFFDF7';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png');
+          };
+          img.onerror = () => reject(new Error('SVG load failed'));
+          img.src = artUrl;
+        });
+      } else {
+        const res = await fetch(artUrl, { mode: 'cors' });
+        if (!res.ok) throw new Error('Fetch failed');
+        blob = await res.blob();
+      }
+
+      const ext = blob.type.includes('jpeg') ? 'jpg' : 'png';
+      const safeTitle = (t(liveCard.questionZh, locale) || 'kaiwhy-card')
+        .replace(/[\\/:*?"<>|\s]+/g, '_')
+        .slice(0, 32);
+      const filename = `KaiWhy_${safeTitle}.${ext}`;
+      const file = new File([blob], filename, { type: blob.type || 'image/png' });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: t(liveCard.questionZh, locale),
+        });
+      } else {
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      }
+
+      setDownloadStatus('saved');
+      window.setTimeout(() => setDownloadStatus('idle'), 2200);
+    } catch {
+      setDownloadStatus('idle');
+    }
+  };
+
+  return () => window.clearTimeout(timer);
     }
     setJustFlipped(false);
     return undefined;
@@ -129,7 +199,74 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
       onEnd: () => setIsSpeaking(false),
     });
 
-    return () => {
+    const handleDownloadCardArt = async () => {
+    if (!artUrl || !liveCard || downloadStatus === 'saving') return;
+    setDownloadStatus('saving');
+    try {
+      let blob: Blob;
+      if (artUrl.startsWith('data:image/svg+xml')) {
+        // Rasterize SVG card to crisp PNG so iOS/Android Photos accepts it natively
+        blob = await new Promise<Blob>((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1200;
+            canvas.height = 900;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Canvas unavailable'));
+              return;
+            }
+            ctx.fillStyle = '#FFFDF7';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png');
+          };
+          img.onerror = () => reject(new Error('SVG load failed'));
+          img.src = artUrl;
+        });
+      } else {
+        const res = await fetch(artUrl, { mode: 'cors' });
+        if (!res.ok) throw new Error('Fetch failed');
+        blob = await res.blob();
+      }
+
+      const ext = blob.type.includes('jpeg') ? 'jpg' : 'png';
+      const safeTitle = (t(liveCard.questionZh, locale) || 'kaiwhy-card')
+        .replace(/[\\/:*?"<>|\s]+/g, '_')
+        .slice(0, 32);
+      const filename = `KaiWhy_${safeTitle}.${ext}`;
+      const file = new File([blob], filename, { type: blob.type || 'image/png' });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: t(liveCard.questionZh, locale),
+        });
+      } else {
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      }
+
+      setDownloadStatus('saved');
+      window.setTimeout(() => setDownloadStatus('idle'), 2200);
+    } catch {
+      setDownloadStatus('idle');
+    }
+  };
+
+  return () => {
       speechService.stop();
       setIsSpeaking(false);
     };
@@ -202,6 +339,73 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
       followUpItems.push({ label });
     }
   }
+
+  const handleDownloadCardArt = async () => {
+    if (!artUrl || !liveCard || downloadStatus === 'saving') return;
+    setDownloadStatus('saving');
+    try {
+      let blob: Blob;
+      if (artUrl.startsWith('data:image/svg+xml')) {
+        // Rasterize SVG card to crisp PNG so iOS/Android Photos accepts it natively
+        blob = await new Promise<Blob>((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1200;
+            canvas.height = 900;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Canvas unavailable'));
+              return;
+            }
+            ctx.fillStyle = '#FFFDF7';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png');
+          };
+          img.onerror = () => reject(new Error('SVG load failed'));
+          img.src = artUrl;
+        });
+      } else {
+        const res = await fetch(artUrl, { mode: 'cors' });
+        if (!res.ok) throw new Error('Fetch failed');
+        blob = await res.blob();
+      }
+
+      const ext = blob.type.includes('jpeg') ? 'jpg' : 'png';
+      const safeTitle = (t(liveCard.questionZh, locale) || 'kaiwhy-card')
+        .replace(/[\\/:*?"<>|\s]+/g, '_')
+        .slice(0, 32);
+      const filename = `KaiWhy_${safeTitle}.${ext}`;
+      const file = new File([blob], filename, { type: blob.type || 'image/png' });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: t(liveCard.questionZh, locale),
+        });
+      } else {
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      }
+
+      setDownloadStatus('saved');
+      window.setTimeout(() => setDownloadStatus('idle'), 2200);
+    } catch {
+      setDownloadStatus('idle');
+    }
+  };
 
   return (
     <div
@@ -379,8 +583,8 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
                 if (magicArtCards <= 0) {
                   onOpenPaywall?.(
                     locale === 'zh-TW'
-                      ? '魔法神圖卡已用完！衝進 7 天冠軍榜前 10 名免費領 3 張，或升級 Pro 無限享專屬繪本畫！'
-                      : '魔法神图卡已用完！冲进 7 天冠军榜前 10 名免费领 3 张，或升级 Pro 无限享专属绘本画！',
+                      ? '今日魔法神圖卡已用完！免費版每日領 2 張，升級 VIP / Family Pass 每天領 20 張！'
+                      : '今日魔法神图卡已用完！免费版每日领 2 张，升级 VIP / Family Pass 每天领 20 张！',
                   );
                   return;
                 }
@@ -399,6 +603,40 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
                 {locale === 'zh-TW'
                   ? `用魔法神圖卡畫 AI 典藏插畫（餘 ${magicArtCards} 張）`
                   : `用魔法神图卡画 AI 典藏插画（余 ${magicArtCards} 张）`}
+              </span>
+            </button>
+          )}
+
+          {/* Save / Download Card Artwork to Phone or Tablet Album */}
+          {artUrl && !isFreshlyGenerating && !isRedeemingArt && !askResult?.isSafetyRedirect && (
+            <button
+              type="button"
+              onClick={handleDownloadCardArt}
+              disabled={downloadStatus === 'saving'}
+              data-testid="download-card-art-btn"
+              className={`absolute top-3 left-3 px-3 py-1.5 rounded-full border text-xs font-black flex items-center gap-1.5 shadow-md backdrop-blur-sm cursor-pointer transition-transform active:scale-95 ${
+                downloadStatus === 'saved'
+                  ? 'bg-[#16A34A]/90 border-[#86EFAC] text-white'
+                  : 'bg-[#FFFDF7]/92 hover:bg-white border-[#E8DFC8] text-[#1E293B]'
+              }`}
+            >
+              {downloadStatus === 'saved' ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <Download className="w-3.5 h-3.5 text-[#0284C7]" />
+              )}
+              <span>
+                {downloadStatus === 'saving'
+                  ? locale === 'zh-TW'
+                    ? '準備圖卡中...'
+                    : '准备图卡中...'
+                  : downloadStatus === 'saved'
+                    ? locale === 'zh-TW'
+                      ? '已保存圖卡'
+                      : '已保存图卡'
+                    : locale === 'zh-TW'
+                      ? '下載保存到相簿'
+                      : '下载保存到相册'}
               </span>
             </button>
           )}
@@ -650,7 +888,74 @@ export const AnswerModal: React.FC<AnswerModalProps> = ({
               <div className="flex flex-wrap gap-2">
                 {friends.map((fr) => {
                   const alreadySent = sentFriendIds.includes(fr.id);
-                  return (
+                  const handleDownloadCardArt = async () => {
+    if (!artUrl || !liveCard || downloadStatus === 'saving') return;
+    setDownloadStatus('saving');
+    try {
+      let blob: Blob;
+      if (artUrl.startsWith('data:image/svg+xml')) {
+        // Rasterize SVG card to crisp PNG so iOS/Android Photos accepts it natively
+        blob = await new Promise<Blob>((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1200;
+            canvas.height = 900;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Canvas unavailable'));
+              return;
+            }
+            ctx.fillStyle = '#FFFDF7';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png');
+          };
+          img.onerror = () => reject(new Error('SVG load failed'));
+          img.src = artUrl;
+        });
+      } else {
+        const res = await fetch(artUrl, { mode: 'cors' });
+        if (!res.ok) throw new Error('Fetch failed');
+        blob = await res.blob();
+      }
+
+      const ext = blob.type.includes('jpeg') ? 'jpg' : 'png';
+      const safeTitle = (t(liveCard.questionZh, locale) || 'kaiwhy-card')
+        .replace(/[\\/:*?"<>|\s]+/g, '_')
+        .slice(0, 32);
+      const filename = `KaiWhy_${safeTitle}.${ext}`;
+      const file = new File([blob], filename, { type: blob.type || 'image/png' });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: t(liveCard.questionZh, locale),
+        });
+      } else {
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      }
+
+      setDownloadStatus('saved');
+      window.setTimeout(() => setDownloadStatus('idle'), 2200);
+    } catch {
+      setDownloadStatus('idle');
+    }
+  };
+
+  return (
                     <button
                       key={fr.id}
                       type="button"

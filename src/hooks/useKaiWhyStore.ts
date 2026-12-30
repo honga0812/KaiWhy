@@ -27,6 +27,8 @@ import type {
 } from '../types/kaiwhy';
 
 export const FREE_DAILY_ASK_LIMIT = 5;
+export const FREE_DAILY_MAGIC_CARDS = 2;
+export const PRO_DAILY_MAGIC_CARDS = 20;
 export const FREE_MUSEUM_LIMIT = 30;
 export const FREE_MAX_CHILDREN = 1;
 export const VIP_MAX_CHILDREN = 5;
@@ -158,7 +160,8 @@ function createInitialRecords(): UserCardRecord[] {
   ];
 }
 
-function createDefaultChild(): ChildAccount {
+function createDefaultChild(isPro = false): ChildAccount {
+  const today = getTodayStr();
   return {
     id: 'child-kai-default',
     name: '小凱',
@@ -167,10 +170,12 @@ function createDefaultChild(): ChildAccount {
     city: '台北市',
     friendCode: 'KAI-7842',
     stars: 6,
-    magicArtCards: 2,
+    magicArtCards: isPro ? PRO_DAILY_MAGIC_CARDS : FREE_DAILY_MAGIC_CARDS,
+    lastMagicResetDate: today,
+    magicGrantedTier: isPro ? 'pro' : 'free',
     dailyAskedCount: 1,
     dailyQuizCount: 0,
-    lastActiveDate: getTodayStr(),
+    lastActiveDate: today,
     records: createInitialRecords(),
   };
 }
@@ -249,35 +254,49 @@ function loadJson<T>(key: string, fallback: () => T): T {
   }
 }
 
-function normalizeChildForToday(child: ChildAccount, today: string): ChildAccount {
+function normalizeChildForToday(
+  child: ChildAccount,
+  today: string,
+  isPro: boolean,
+): ChildAccount {
+  const dailyMagicAllowance = isPro ? PRO_DAILY_MAGIC_CARDS : FREE_DAILY_MAGIC_CARDS;
+  const targetTier: 'free' | 'pro' = isPro ? 'pro' : 'free';
+
   const base: ChildAccount = {
     ...child,
     avatarEmoji: child.avatarEmoji || '🦁',
-    magicArtCards: child.magicArtCards ?? 2,
+    magicArtCards: child.magicArtCards ?? dailyMagicAllowance,
     friendCode: child.friendCode || 'KAI-7842',
     records: Array.isArray(child.records) ? child.records : [],
   };
-  if (base.lastActiveDate !== today) {
+
+  const isNewDay = base.lastActiveDate !== today || base.lastMagicResetDate !== today;
+  const needsProTopUp = isPro && base.magicGrantedTier !== 'pro';
+
+  if (isNewDay || needsProTopUp) {
     return {
       ...base,
-      dailyAskedCount: 0,
-      dailyQuizCount: 0,
+      dailyAskedCount: base.lastActiveDate !== today ? 0 : base.dailyAskedCount,
+      dailyQuizCount: base.lastActiveDate !== today ? 0 : base.dailyQuizCount,
       lastActiveDate: today,
+      lastMagicResetDate: today,
+      magicGrantedTier: targetTier,
+      magicArtCards: Math.max(base.magicArtCards, dailyMagicAllowance),
     };
   }
   return base;
 }
 
-function loadInitialChildren(): ChildAccount[] {
+function loadInitialChildren(isPro: boolean): ChildAccount[] {
   const today = getTodayStr();
-  if (typeof window === 'undefined') return [createDefaultChild()];
+  if (typeof window === 'undefined') return [createDefaultChild(isPro)];
 
   try {
     const rawChildren = window.localStorage.getItem(STORAGE_KEYS.children);
     if (rawChildren) {
       const parsed = JSON.parse(rawChildren) as ChildAccount[];
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map((c) => normalizeChildForToday(c, today));
+        return parsed.map((c) => normalizeChildForToday(c, today, isPro));
       }
     }
 
@@ -298,19 +317,19 @@ function loadInitialChildren(): ChildAccount[] {
         city: legacyProfile.city || '台北市',
         friendCode: legacyProfile.friendCode || 'KAI-7842',
         stars: legacyProfile.stars ?? 6,
-        magicArtCards: legacyProfile.magicArtCards ?? 2,
+        magicArtCards: legacyProfile.magicArtCards ?? FREE_DAILY_MAGIC_CARDS,
         dailyAskedCount: legacyProfile.dailyAskedCount ?? 0,
         dailyQuizCount: legacyProfile.dailyQuizCount ?? 0,
         lastActiveDate: legacyProfile.lastActiveDate || today,
         records: Array.isArray(legacyRecords) ? legacyRecords : createInitialRecords(),
       };
-      return [normalizeChildForToday(migrated, today)];
+      return [normalizeChildForToday(migrated, today, isPro)];
     }
   } catch {
     // Fallback to default child
   }
 
-  return [createDefaultChild()];
+  return [createDefaultChild(isPro)];
 }
 
 function loadInitialAppSettings(): AppSettings {
@@ -379,8 +398,10 @@ export interface AddChildOutcome {
 }
 
 export function useKaiWhyStore() {
-  const [children, setChildren] = useState<ChildAccount[]>(loadInitialChildren);
   const [appSettings, setAppSettings] = useState<AppSettings>(loadInitialAppSettings);
+  const [children, setChildren] = useState<ChildAccount[]>(() =>
+    loadInitialChildren(loadInitialAppSettings().isPro),
+  );
 
   const [autoEnterChildId, setAutoEnterChildIdState] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -427,16 +448,31 @@ export function useKaiWhyStore() {
     return missingSeeds.length > 0 ? [...merged, ...missingSeeds] : merged;
   });
 
-  // Sync shared community cards from Cloudflare KV on mount so every device sees the live total!
+  // Sync shared community cards + AI-generated illustrations from Cloudflare KV on mount
   useEffect(() => {
     let cancelled = false;
     void fetchCommunityCards().then((res) => {
       if (cancelled || !res.ok || !res.configured || res.cards.length === 0) return;
       setQuestions((prev) => {
+        const cloudMap = new Map<string, QuestionCard>();
+        for (const c of res.cards) {
+          if (c && c.id) cloudMap.set(c.id, c);
+        }
+
+        let changed = false;
+        const updatedExisting = prev.map((q) => {
+          const cloud = cloudMap.get(q.id);
+          if (cloud?.imageUrl && cloud.imageUrl !== q.imageUrl) {
+            changed = true;
+            return { ...q, imageUrl: cloud.imageUrl };
+          }
+          return q;
+        });
+
         const existingIds = new Set(prev.map((q) => q.id));
         const newFromCloud = res.cards.filter((c) => c && c.id && !existingIds.has(c.id));
-        if (newFromCloud.length === 0) return prev;
-        return [...newFromCloud, ...prev];
+        if (newFromCloud.length === 0 && !changed) return prev;
+        return [...newFromCloud, ...updatedExisting];
       });
     });
     return () => {
@@ -675,6 +711,10 @@ export function useKaiWhyStore() {
   }, [questions]);
 
   const communityTotalQuestions = questions.length;
+  const aiIllustratedCount = useMemo(
+    () => questions.filter((q) => Boolean(q.imageUrl)).length,
+    [questions],
+  );
 
   const attachGeneratedImageUrl = useCallback((questionId: string, imageUrl: string) => {
     setQuestions((prev) =>
@@ -702,6 +742,14 @@ export function useKaiWhyStore() {
         ...c,
         magicArtCards: Math.max(0, (c.magicArtCards ?? 0) - 1),
       }));
+
+      // Share this newly generated AI illustration to the global Cloudflare KV community pool
+      // so every player on the network sees this card's AI artwork too!
+      void publishCommunityCard({ ...target, imageUrl }).then((synced) => {
+        if (synced?.imageUrl) {
+          attachGeneratedImageUrl(questionId, synced.imageUrl);
+        }
+      });
       return true;
     },
     [profile.magicArtCards, profile.ageTier, questionMap, attachGeneratedImageUrl, updateActiveChild],
@@ -1108,11 +1156,24 @@ export function useKaiWhyStore() {
 
   const updateProfile = useCallback(
     (patch: Partial<UserProfile>) => {
+      const upgradingToPro = patch.isPro === true && !appSettings.isPro;
       if (patch.isPro !== undefined || patch.locale !== undefined) {
         setAppSettings((prev) => ({
           isPro: patch.isPro !== undefined ? patch.isPro : prev.isPro,
           locale: patch.locale !== undefined ? patch.locale : prev.locale,
         }));
+      }
+
+      if (upgradingToPro) {
+        const today = getTodayStr();
+        setChildren((prev) =>
+          prev.map((c) => ({
+            ...c,
+            magicArtCards: Math.max(c.magicArtCards ?? 0, PRO_DAILY_MAGIC_CARDS),
+            lastMagicResetDate: today,
+            magicGrantedTier: 'pro',
+          })),
+        );
       }
 
       const childPatch: Partial<ChildAccount> = {};
@@ -1132,7 +1193,7 @@ export function useKaiWhyStore() {
         updateActiveChild((c) => ({ ...c, ...childPatch }));
       }
     },
-    [updateActiveChild],
+    [appSettings.isPro, updateActiveChild],
   );
 
   const resetDemo = useCallback(() => {
@@ -1329,6 +1390,7 @@ export function useKaiWhyStore() {
 
     // Community encyclopedia milestones
     communityTotalQuestions,
+    aiIllustratedCount,
 
     // Knowledge library & personal records
     questions,

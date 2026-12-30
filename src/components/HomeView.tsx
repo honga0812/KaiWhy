@@ -13,6 +13,7 @@ export interface HomeViewProps {
   dailyQuizCard: QuestionCard;
   nearby: NearbyResult;
   totalQuestions: number;
+  aiIllustratedCount?: number;
   collectedCount: number;
   masteredCount: number;
   collectedIds: Set<string>;
@@ -30,6 +31,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   dailyQuizCard,
   nearby,
   totalQuestions,
+  aiIllustratedCount = 0,
   collectedCount,
   masteredCount,
   collectedIds,
@@ -69,6 +71,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* 2.5 Community Co-Creation Encyclopedia Milestones */}
       <CommunityMilestoneBanner
         totalQuestions={totalQuestions}
+        aiIllustratedCount={aiIllustratedCount}
         locale={profile.locale}
       />
 
